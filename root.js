@@ -6,26 +6,6 @@ const root = {
 	],
 	"types": [
 		{
-			"name": "Directory",
-			"packageName": "psychopath",
-			"type": "Class"
-		},
-		{
-			"name": "File",
-			"packageName": "psychopath",
-			"type": "Class"
-		},
-		{
-			"name": "Locator",
-			"packageName": "psychopath",
-			"type": "Class"
-		},
-		{
-			"name": "Progress",
-			"packageName": "psychopath",
-			"type": "Class"
-		},
-		{
 			"name": "Option",
 			"packageName": "psychopath",
 			"type": "Class"
@@ -41,9 +21,29 @@ const root = {
 			"type": "AbstractClass"
 		},
 		{
+			"name": "Locator",
+			"packageName": "psychopath",
+			"type": "Class"
+		},
+		{
+			"name": "Progress",
+			"packageName": "psychopath",
+			"type": "Class"
+		},
+		{
 			"name": "PathOperatable",
 			"packageName": "psychopath",
 			"type": "Interface"
+		},
+		{
+			"name": "Directory",
+			"packageName": "psychopath",
+			"type": "Class"
+		},
+		{
+			"name": "File",
+			"packageName": "psychopath",
+			"type": "Class"
 		}
 	]
 }
