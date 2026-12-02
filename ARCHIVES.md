@@ -88,8 +88,11 @@ try (var filesystem = view.asJavaPath().getFileSystem()) {
 ```
 
 7z views are writable: `text(...)`, `writeFrom`, `newOutputStream`,
-`createDirectory`, `delete`, entry `copy`/`move`, and modification-time changes
-commit by rewriting the archive with JBinding's `updateItems()`. Unchanged
+`newByteChannel`/`FileChannel` for writing, append, `createDirectory`,
+`delete`, entry `copy`/`move`, and modification-time changes commit by
+rewriting the archive with JBinding's `updateItems()`. Write channels are
+sequential: forward seeking fills the gap and backward seeking is rejected.
+Unchanged
 entries are copied by the native engine without decompression or recompression.
 The rewrite is serialized per mount and replaces the source atomically; active
 readers are cancelled first. A failure leaves the original archive intact. RAR

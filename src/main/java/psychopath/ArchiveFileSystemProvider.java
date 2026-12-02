@@ -232,9 +232,11 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
             staging = Files.createTempFile(fs.source.toAbsolutePath().getParent(), "psychopath-7z-write-", ".tmp");
             output = Files.newOutputStream(staging, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
             if (append) {
-                ArchiveFileSystem.Entry entry = entry(path);
-                try (InputStream in = Archiver7.openStream(fs, entry)) {
-                    in.transferTo(output);
+                ArchiveFileSystem.Entry entry = entryOrNull(path);
+                if (entry != null) {
+                    try (InputStream in = Archiver7.openStream(fs, entry)) {
+                        in.transferTo(output);
+                    }
                 }
             }
         }
@@ -252,6 +254,10 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
         @Override
         public void flush() throws IOException {
             output.flush();
+        }
+
+        long size() throws IOException {
+            return Files.size(staging);
         }
 
         @Override
@@ -275,6 +281,149 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
                 Files.deleteIfExists(staging);
             }
             if (failure != null) throw failure;
+        }
+    }
+
+    /** Adapts the archive byte channel to {@link java.nio.channels.FileChannel}. */
+    @Override
+    public java.nio.channels.FileChannel newFileChannel(Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
+        SeekableByteChannel channel = newByteChannel(path, options, attrs);
+        return new java.nio.channels.FileChannel() {
+            @Override public int read(ByteBuffer dst) throws IOException { return channel.read(dst); }
+            @Override public long read(ByteBuffer[] dsts, int offset, int length) throws IOException {
+                long total = 0;
+                for (int i = offset; i < offset + length; i++) total += read(dsts[i]);
+                return total;
+            }
+            @Override public int write(ByteBuffer src) throws IOException { return channel.write(src); }
+            @Override public long write(ByteBuffer[] srcs, int offset, int length) throws IOException {
+                long total = 0;
+                for (int i = offset; i < offset + length; i++) total += write(srcs[i]);
+                return total;
+            }
+            @Override public long position() throws IOException { return channel.position(); }
+            @Override public java.nio.channels.FileChannel position(long next) throws IOException { channel.position(next); return this; }
+            @Override public long size() throws IOException { return channel.size(); }
+            @Override public java.nio.channels.FileChannel truncate(long size) throws IOException { channel.truncate(size); return this; }
+            @Override public void force(boolean metaData) {
+            }
+            @Override public int read(ByteBuffer dst, long position) throws IOException {
+                long current = channel.position();
+                try { channel.position(position); return channel.read(dst); }
+                finally { channel.position(current); }
+            }
+            @Override public int write(ByteBuffer src, long position) throws IOException {
+                long current = channel.position();
+                try { channel.position(position); return channel.write(src); }
+                finally { channel.position(current); }
+            }
+            @Override public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target) throws IOException {
+                ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(count, 8192));
+                int n = read(buffer, position);
+                if (n <= 0) return 0;
+                buffer.flip();
+                target.write(buffer);
+                return n;
+            }
+            @Override public long transferFrom(java.nio.channels.ReadableByteChannel source, long position, long count) throws IOException {
+                ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(count, 8192));
+                int n = source.read(buffer);
+                if (n <= 0) return 0;
+                buffer.flip();
+                return write(buffer, position);
+            }
+            @Override public java.nio.MappedByteBuffer map(java.nio.channels.FileChannel.MapMode mode, long position, long size) throws IOException {
+                throw new UnsupportedOperationException("Mapping archive entries is not supported");
+            }
+            @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws IOException { throw new UnsupportedOperationException(); }
+            @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws IOException { throw new UnsupportedOperationException(); }
+            @Override protected void implCloseChannel() throws IOException { channel.close(); }
+        };
+    }
+
+    /** Sequential write channel that commits through the staged output stream. */
+    private static final class WriteChannel implements SeekableByteChannel {
+        private final ArchivePath path;
+        private final boolean append;
+        private WriteStream output;
+        private long position;
+        private boolean open = true;
+
+        WriteChannel(ArchivePath path, boolean append) throws IOException {
+            this.path = path;
+            this.append = append;
+            if (append) {
+                output = new WriteStream(path, true);
+                position = Files.size(output.staging);
+            }
+        }
+
+        private WriteStream output() throws IOException {
+            if (output == null) output = new WriteStream(path, false);
+            return output;
+        }
+
+        @Override
+        public int read(ByteBuffer dst) {
+            throw new java.nio.channels.NonReadableChannelException();
+        }
+
+        @Override
+        public int write(ByteBuffer src) throws IOException {
+            if (!open) throw new ClosedChannelException();
+            byte[] data = new byte[src.remaining()];
+            src.get(data);
+            output().write(data);
+            position += data.length;
+            return data.length;
+        }
+
+        @Override
+        public long position() throws IOException {
+            if (!open) throw new ClosedChannelException();
+            return position;
+        }
+
+        @Override
+        public SeekableByteChannel position(long next) throws IOException {
+            if (!open) throw new ClosedChannelException();
+            if (next < position) throw new IOException("Backward seek is not supported on archive write channels");
+            byte[] zeros = new byte[8192];
+            while (position < next) {
+                int count = (int) Math.min(zeros.length, next - position);
+                output().write(zeros, 0, count);
+                position += count;
+            }
+            return this;
+        }
+
+        @Override
+        public long size() throws IOException {
+            if (!open) throw new ClosedChannelException();
+            return output == null ? (entryOrNull(path) == null ? 0 : entryOrNull(path).size()) : output.size();
+        }
+
+        @Override
+        public SeekableByteChannel truncate(long size) throws IOException {
+            if (!open) throw new ClosedChannelException();
+            if (size != 0) throw new IOException("Only truncation to zero is supported");
+            if (output != null) output.close();
+            output = new WriteStream(path, false);
+            position = 0;
+            return this;
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (open) {
+                open = false;
+                if (output != null) output.close();
+            }
         }
     }
 
@@ -334,6 +483,13 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
     @Override
     public SeekableByteChannel newByteChannel(Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
         ArchivePath p = path(path);
+        boolean write = options.contains(StandardOpenOption.WRITE)
+                || options.contains(StandardOpenOption.APPEND);
+        if (write) {
+            writable(p.fs);
+            boolean append = options.contains(StandardOpenOption.APPEND);
+            return new WriteChannel(p, append);
+        }
         for (OpenOption option : options)
             if (option != StandardOpenOption.READ) throw new ReadOnlyFileSystemException();
         var e = entry(p);

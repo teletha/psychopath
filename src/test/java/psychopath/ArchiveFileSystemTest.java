@@ -321,6 +321,33 @@ class ArchiveFileSystemTest {
     }
 
     @Test
+    void sevenZipWriteChannelsAndAppendMatchZipBehavior() throws Exception {
+        Path archive = temp.resolve("channel.7z");
+        Files.copy(Path.of("src/test/resources/root.7z"), archive);
+        Directory root = Locator.file(archive).asArchiveDirectory();
+        try {
+            Path appended = root.asJavaPath().resolve("appended.txt");
+            try (var out = Files.newOutputStream(appended, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+                out.write('a');
+            }
+            try (var out = Files.newOutputStream(appended, StandardOpenOption.APPEND)) {
+                out.write('b');
+            }
+            assertEquals("ab", Files.readString(appended));
+            Path channelPath = root.asJavaPath().resolve("channel.txt");
+            try (var channel = Files.newByteChannel(channelPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                channel.write(java.nio.ByteBuffer.wrap("xyz".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
+            assertEquals("xyz", Files.readString(channelPath));
+            try (var channel = java.nio.channels.FileChannel.open(channelPath, StandardOpenOption.WRITE)) {
+                assertTrue(channel.isOpen());
+            }
+        } finally {
+            root.asJavaPath().getFileSystem().close();
+        }
+    }
+
+    @Test
     void archiveUrlsAndExternalFormsWorkForBothFormats() throws Exception {
         for (String extension : new String[] {"zip", "7z"}) {
             Directory root = Locator.file("src/test/resources/root." + extension).asArchiveDirectory();
