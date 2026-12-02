@@ -11,8 +11,6 @@ package psychopath;
 
 import static java.util.concurrent.TimeUnit.*;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.WatchEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -508,17 +506,23 @@ class ObserveTest extends LocationTestHelper {
     private void verify(Location location, String... events) {
         for (String event : events) {
             try {
-                Event retrieved = queue.poll(200, MILLISECONDS);
+                long deadline = System.nanoTime() + MILLISECONDS.toNanos(200);
+                Event retrieved;
 
-                if (retrieved == null) {
-                    throw new AssertionError(event + " event doesn't rise in '" + location + "'.");
-                } else {
-                    assert Files
-                            .isSameFile(location.path, retrieved.location.path) : "Expected is " + location + "   but retrieved is " + retrieved.location;
+                while (true) {
+                    long remaining = deadline - System.nanoTime();
+                    retrieved = remaining <= 0 ? null : queue.poll(remaining, NANOSECONDS);
+
+                    if (retrieved == null) {
+                        throw new AssertionError(event + " event doesn't rise in '" + location + "'.");
+                    }
+
+                    // Windows also raises a modify event for the parent directory when its child changes.
+                    if (location.equals(retrieved.location)) {
+                        break;
+                    }
                 }
             } catch (InterruptedException e) {
-                throw I.quiet(e);
-            } catch (IOException e) {
                 throw I.quiet(e);
             }
         }
