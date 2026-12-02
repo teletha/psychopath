@@ -97,7 +97,8 @@ If you think something might be a bug, but you're not sure, ask on StackOverflow
 
 ## Dependency
 Psychopath depends on the following products on runtime.
-* [sinobu-4.14.0](https://mvnrepository.com/artifact/io.github.teletha/sinobu/4.14.0)
+* [sevenzipjbinding-26.06-2.3](https://mvnrepository.com/artifact/net.sf.sevenzipjbinding/sevenzipjbinding/26.06-2.3)
+* [sinobu-4.16.0](https://mvnrepository.com/artifact/io.github.teletha/sinobu/4.16.0)
 <p align="right"><a href="#top">back to top</a></p>
 
 
