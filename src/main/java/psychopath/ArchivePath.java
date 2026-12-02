@@ -198,11 +198,20 @@ final class ArchivePath implements Path {
         return path(String.join("/", result));
     }
 
-    /** Returns a URI identifying this path in its live archive mount. */
+    /**
+     * Returns a URI in the same shape as a standard {@code jar:} URI.
+     * The source archive URI precedes the {@code !/} separator, and the live
+     * mount ID is kept in a fragment so repeated mounts of one archive remain
+     * distinguishable.
+     *
+     * @return a URI of the form {@code sevenzip:<archive-uri>!/<entry>#mount=<id>}
+     */
     @Override
     public URI toUri() {
         try {
-            return new URI("sevenzip", fs.id(), isAbsolute() ? value : "/" + value, null, null);
+            String source = fs.source.toUri().toASCIIString().replace("#", "%23");
+            String entry = new URI(null, null, isAbsolute() ? value : "/" + value, null).toASCIIString();
+            return URI.create("sevenzip:" + source + "!" + entry + "#mount=" + fs.id());
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException(e);
         }

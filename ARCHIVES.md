@@ -101,6 +101,28 @@ library as a sandbox for hostile archives.
 Destination-parent checks reject existing links/reparse points but do not provide
 a sandbox against another process concurrently replacing destination directories.
 
+## URIs
+
+ZIP/JAR entries use the standard `jar:` URI, for example
+`jar:file:///D:/.../root.zip!/root/1.txt`.
+
+7z/RAR entries use a `sevenzip:` URI with the same shape as a `jar:` URI:
+
+```text
+sevenzip:file:///D:/.../root.7z!/root/1.txt#mount=<mount-id>
+```
+
+The part before `!/` is the source archive's URI. For a nested archive it is
+itself a `sevenzip:` URI. The fragment keeps the live mount ID so URIs stay
+distinct when the same archive is opened more than once. `asURI()` and
+`asJavaPath().toUri()` return these values, and an open filesystem can resolve
+them back to a path.
+
+`asURL()` works for ZIP/JAR but not 7z/RAR: Java has no `sevenzip` URL handler.
+`externalForm()` is unsupported for all archive entries because there is no
+corresponding `java.io.File`. Use `upper().asURI()` to obtain the archive file's
+own URI.
+
 ## Upward navigation
 
 `parent(): Directory` retains its existing behavior. `upper(): Location` also

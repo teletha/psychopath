@@ -24,6 +24,33 @@ class ArchiveFileSystemTest {
     @TempDir Path temp;
 
     @Test
+    void sevenZipUrisIncludeTheSourceArchiveAndStillRoundTrip() throws Exception {
+        for (String extension : new String[] {"7z", "rar"}) {
+            Path source = Path.of("src/test/resources/root." + extension).toAbsolutePath().normalize();
+            Directory root = Locator.file(source).asArchiveDirectory();
+            try {
+                var uri = root.file("root/1.txt").asURI();
+                assertEquals("sevenzip", uri.getScheme(), extension);
+                assertTrue(uri.toString().startsWith("sevenzip:" + source.toUri().toASCIIString() + "!/root/1.txt"),
+                        extension + " " + uri);
+                assertTrue(uri.getFragment().startsWith("mount="), extension);
+                assertEquals("/root/1.txt", root.asJavaPath().getFileSystem().provider().getPath(uri).normalize().toString(), extension);
+            } finally {
+                root.asJavaPath().getFileSystem().close();
+            }
+        }
+
+        Directory zip = Locator.file("src/test/resources/root.zip").asArchiveDirectory();
+        try {
+            var uri = zip.file("root/1.txt").asURI();
+            assertEquals("jar", uri.getScheme());
+            assertNull(uri.getQuery());
+        } finally {
+            zip.asJavaPath().getFileSystem().close();
+        }
+    }
+
+    @Test
     void archiveFormatsExposeSameRootContent() throws Exception {
         for (String extension : new String[] {"zip", "7z", "rar"}) {
             Directory root = Locator.file("src/test/resources/root." + extension).asArchiveDirectory();

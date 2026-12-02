@@ -142,13 +142,14 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
         throw new UnsupportedOperationException();
     }
 
-    /** Looks up an open mount by the identifier in the URI host. */
+    /** Looks up an open mount by the identifier in the URI fragment. */
     @Override
     public synchronized FileSystem getFileSystem(URI uri) {
-        java.lang.ref.WeakReference<ArchiveFileSystem> reference = mounts.get(uri.getHost());
+        String id = mountId(uri);
+        java.lang.ref.WeakReference<ArchiveFileSystem> reference = mounts.get(id);
         ArchiveFileSystem fs = reference == null ? null : reference.get();
         if (fs == null || !fs.isOpen()) {
-            mounts.remove(uri.getHost());
+            mounts.remove(id);
             throw new FileSystemNotFoundException();
         }
         return fs;
@@ -156,7 +157,32 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
 
     @Override
     public Path getPath(URI uri) {
-        return getFileSystem(uri).getPath("/" + uri.getPath().replaceFirst("^/", ""));
+        String entry = entry(uri);
+        return getFileSystem(uri).getPath("/" + entry);
+    }
+
+    /** Returns the live mount identifier from a {@code sevenzip:} URI. */
+    private static String mountId(URI uri) {
+        String fragment = uri.getFragment();
+        if (fragment == null || !fragment.startsWith("mount="))
+            throw new IllegalArgumentException("Missing mount identifier: " + uri);
+        return fragment.substring("mount=".length());
+    }
+
+    /** Returns the decoded entry path following the {@code !/} separator. */
+    private static String entry(URI uri) {
+        String ssp = uri.getRawSchemeSpecificPart();
+        int separator = ssp.lastIndexOf("!/");
+        if (separator < 0) throw new IllegalArgumentException("Invalid archive URI: " + uri);
+        return decode(ssp.substring(separator + 2));
+    }
+
+    private static String decode(String raw) {
+        try {
+            return URI.create("x:" + raw).getSchemeSpecificPart();
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Invalid archive URI component: " + raw, e);
+        }
     }
 
     private ArchivePath path(Path p) {
