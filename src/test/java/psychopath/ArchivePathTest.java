@@ -25,10 +25,10 @@ class ArchivePathTest {
         Path source = Files.createTempFile(temp, "archive", ".7z");
         BasicFileAttributes attrs = Files.readAttributes(source, BasicFileAttributes.class);
         var time = attrs.lastModifiedTime();
-        return new ArchiveFileSystem(source, attrs, Map.of(
+        return new ArchiveFileSystem(source, null, new Archiver7.Index(attrs, Map.of(
                 "/", new ArchiveFileSystem.Entry("/", -1, true, 0, time, time, time),
                 "/root", new ArchiveFileSystem.Entry("/root", -1, true, 0, time, time, time),
-                "/root/file", new ArchiveFileSystem.Entry("/root/file", 0, false, 0, time, time, time)));
+                "/root/file", new ArchiveFileSystem.Entry("/root/file", 0, false, 0, time, time, time)), null));
     }
     @Test void pathOperations() throws Exception {
         ArchiveFileSystem fs=fs();

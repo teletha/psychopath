@@ -1,17 +1,22 @@
 # Archive support
 
-ZIP/JAR handling continues to use Java's file-system providers. Reading 7z and
-RAR archives uses SevenZipJBinding **26.06-2.3**, in-process through JNI. No
-external `7z` executable is needed. `packTo()` writes ZIP for ZIP/JAR targets and
-real 7z for `.7z` targets. RAR creation and updating are not supported by the
-binding and remain read-only.
+ZIP/JAR handling continues to use Java's file-system providers. 7z, RAR and TAR
+use SevenZipJBinding **26.06-2.3**, in-process through JNI. No external `7z`
+executable is needed. RAR remains read-only.
+
+`asArchiveDirectory()`, `unpackTo()` and `packTo()` support `.tar`, GZip
+(`.tar.gz`, `.tgz`), BZip2 (`.tar.bz2`, `.tbz`, `.tbz2`) and XZ (`.tar.xz`,
+`.txz`) tarballs. Mounted tarballs in these formats are writable. Legacy
+LZMA (`.tar.lzma`, `.tlz`) and Unix compress (`.tar.Z`, `.taz`) tarballs are
+read-only. Zstandard is not supported. Standalone `.gz`, `.bz2` and `.xz`
+files are not transparently decompressed or mounted as archives.
 
 Only `net.sf.sevenzipjbinding:sevenzipjbinding` (the Java API) is a build/runtime
 dependency. Native platform JARs are not transitive dependencies.
 
 ## First use
 
-The first 7z/RAR operation selects the native library for the running JVM's
+The first 7z/RAR/TAR operation selects the native library for the running JVM's
 platform, downloads its version-pinned JAR over HTTPS from Maven Central, verifies
 its embedded expected SHA-256, and loads the extracted native library. ZIP-only
 applications do not trigger this download.
@@ -48,10 +53,12 @@ Locator.file("backup.rar").unpackToTemporary("root/*.txt");
 Locator.file("backup.7z").asArchiveDirectory().walkFile();
 ```
 
-7z/RAR archives expose a **lazy NIO filesystem**. Mounting an archive
+7z/RAR/TAR archives expose a **lazy NIO filesystem**. Mounting an archive
 indexes names and basic attributes, including implicit parent directories, without
 extracting file contents. Listing, glob matching, size and timestamp queries use
-that metadata. Unsafe entry paths, links and conflicting names are rejected before
+that metadata. A compressed tarball is first decompressed into one temporary
+seekable TAR file, not a directory of extracted entries. Close the filesystem
+to remove this backing file promptly. Unsafe entry paths, links and conflicting names are rejected before
 the view is published. ZIP/JAR continue to use the existing writable Java ZipFS.
 
 Reading an entry opens its own native archive session. Decompressed bytes pass
@@ -76,7 +83,7 @@ partial **destination** file, like an ordinary copy; errors are observable throu
 operation errors.
 
 Emitted unpack events refer to source entries and remain readable after completion.
-They retain only the metadata filesystem, not an open native archive. Unreachable
+They retain the mounted filesystem (and any temporary TAR), not an open native archive. Unreachable
 mounts are not strongly retained by the provider. Closing a filesystem explicitly
 invalidates its paths and cancels its active readers:
 
@@ -87,13 +94,14 @@ try (var filesystem = view.asJavaPath().getFileSystem()) {
 }
 ```
 
-7z views are writable: `text(...)`, `writeFrom`, `newOutputStream`,
+7z and writable TAR views support `text(...)`, `writeFrom`, `newOutputStream`,
 `newByteChannel`/`FileChannel` for writing, append, `createDirectory`,
 `delete`, entry `copy`/`move`, and modification-time changes commit by
 rewriting the archive with JBinding's `updateItems()`. Write channels are
 sequential: forward seeking fills the gap and backward seeking is rejected.
 Unchanged
 entries are copied by the native engine without decompression or recompression.
+For compressed TAR, the rewritten TAR is recompressed as a whole.
 The rewrite is serialized per mount and replaces the source atomically; active
 readers are cancelled first. A failure leaves the original archive intact. RAR
 views remain read-only because RAR cannot be created or updated.
@@ -118,7 +126,7 @@ a sandbox against another process concurrently replacing destination directories
 ZIP/JAR entries use the standard `jar:` URI, for example
 `jar:file:///D:/.../root.zip!/root/1.txt`.
 
-7z/RAR entries use a `sevenzip:` URI with the same shape as a `jar:` URI:
+7z/RAR/TAR entries use a `sevenzip:` URI with the same shape as a `jar:` URI:
 
 ```text
 sevenzip:file:///D:/.../root.7z!/root/1.txt#mount=<mount-id>
@@ -130,7 +138,7 @@ distinct when the same archive is opened more than once. `asURI()` and
 `asJavaPath().toUri()` return these values, and an open filesystem can resolve
 them back to a path.
 
-`asURL()` works for both ZIP/JAR and 7z/RAR. The `sevenzip` scheme uses a local
+`asURL()` works for both ZIP/JAR and native archives. The `sevenzip` scheme uses a local
 URL handler installed per URL object, not a global `URLStreamHandlerFactory`.
 `externalForm()` returns the URI form for all archive entries, because there is
 no corresponding `java.io.File`. Use `upper().asURI()` to obtain the archive
@@ -150,7 +158,7 @@ archive.7z!/documents/readme.txt
     -> its containing directory
 ```
 
-This works with ZIP/JAR and 7z/RAR, including nested archives. Ordinary steps
+This works with ZIP/JAR and 7z/RAR/TAR, including nested archives. Ordinary steps
 return directories; archive-boundary steps return files. `upper()` returns `null`
 at an ordinary filesystem root or a parentless relative path. Only actual archive
 roots cross the boundary. It does not change NIO `Path.getParent()` semantics or
@@ -163,7 +171,9 @@ timestamps, unpack options, 7z creation, 7z entry writes and URL forms.
 Additional tests cover RAR read-only paths, seeking, independent readers,
 closing active readers, changed sources, deferred CRC failures, unsafe entries,
 cancellation and source-event lifetimes. ZIP/JAR copy/move and packing behavior
-remains on the existing provider.
+remains on the existing provider. TAR tests cover compound suffixes and aliases,
+mounting and unpacking, updates that keep unchanged entries, conventional `./`
+entry names, and byte-preserving operations on standalone compressed files.
 
 A development smoke comparison on Windows x64 / JDK 27 used 64 identical-content
 entries totaling 4 MiB in ZIP (Deflate) and solid 7z (level 1). After one warm-up,
@@ -177,8 +187,8 @@ one measured pass produced:
 
 These are smoke measurements, not a benchmark or performance guarantee. Codec,
 compression settings, source caching and solid-block layout differ. The relevant
-invariant is that listing and lazy reads create no archive-content temporary
-files, and bulk unpack uses a single selected-index extraction.
+invariant for ZIP/7z is that listing and lazy reads create no archive-content
+temporary files. Native bulk unpack uses a single selected-index extraction.
 
 ## Third-party licenses
 

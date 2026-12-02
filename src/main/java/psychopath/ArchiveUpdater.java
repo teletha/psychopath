@@ -15,7 +15,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.util.Date;
@@ -26,6 +25,7 @@ import net.sf.sevenzipjbinding.IOutItemAllFormats;
 import net.sf.sevenzipjbinding.IOutUpdateArchive;
 import net.sf.sevenzipjbinding.IInArchive;
 import net.sf.sevenzipjbinding.ISequentialInStream;
+import net.sf.sevenzipjbinding.ArchiveFormat;
 import net.sf.sevenzipjbinding.SevenZip;
 import net.sf.sevenzipjbinding.SevenZipException;
 import net.sf.sevenzipjbinding.impl.OutItemFactory;
@@ -83,30 +83,36 @@ final class ArchiveUpdater {
         return new Operation(Kind.REPLACE_PROPERTIES, oldIndex, path, 0, modified, null);
     }
 
-    /** Rewrites the archive from the supplied output-item plan. */
-    static void update(Path target, List<Operation> operations) throws IOException {
+    /** Rewrites an archive from the supplied output-item plan. The caller owns {@code content}. */
+    static void update(Path source, Path content, Tarball tarball, List<Operation> operations) throws IOException {
         SevenZipRuntime.initialize();
-        Path parent = target.toAbsolutePath().getParent();
+        Path parent = source.toAbsolutePath().getParent();
         Files.createDirectories(parent);
-        Path staging = Files.createTempFile(parent, "psychopath-7z-update-", ".tmp");
-        boolean complete = false;
-        try (SeekableByteChannel input = Files.newByteChannel(target, StandardOpenOption.READ);
-                IInArchive archive = SevenZip.openInArchive(null, new ChannelStream(input));
-                RandomAccessFile output = new RandomAccessFile(staging.toFile(), "rw");
-                RandomAccessFileOutStream stream = new RandomAccessFileOutStream(output)) {
-            output.setLength(0);
-            IOutUpdateArchive<IOutItemAllFormats> out = archive.getConnectedOutArchive();
-            out.updateItems(stream, operations.size(), new Callback(operations));
-            complete = true;
-        } catch (SevenZipException e) {
-            throw new IOException("Failed to update 7z archive " + target, e);
-        } finally {
-            if (!complete) Files.deleteIfExists(staging);
-        }
+        Path staging = Files.createTempFile(parent, "psychopath-archive-update-", ".tmp");
+        Path compressed = null;
         try {
-            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+            try (SeekableByteChannel input = Files.newByteChannel(content, StandardOpenOption.READ);
+                    IInArchive archive = tarball == null ? SevenZip.openInArchive(null, new ChannelStream(input))
+                            : SevenZip.openInArchive(ArchiveFormat.TAR, new ChannelStream(input));
+                    RandomAccessFile output = new RandomAccessFile(staging.toFile(), "rw");
+                    RandomAccessFileOutStream stream = new RandomAccessFileOutStream(output)) {
+                output.setLength(0);
+                IOutUpdateArchive<IOutItemAllFormats> out = archive.getConnectedOutArchive();
+                out.updateItems(stream, operations.size(), new Callback(operations));
+            } catch (SevenZipException e) {
+                throw new IOException("Failed to update archive " + source, e);
+            }
+            if (tarball != null && tarball.compressed()) {
+                if (!tarball.writable()) throw new IOException("No encoder available for TAR format " + tarball);
+                compressed = Files.createTempFile(parent, "psychopath-tar-update-", ".tmp");
+                tarball.compress(staging, compressed);
+                ArchiveWriter.replace(compressed, source);
+            } else {
+                ArchiveWriter.replace(staging, source);
+            }
+        } finally {
+            if (compressed != null) Files.deleteIfExists(compressed);
+            Files.deleteIfExists(staging);
         }
     }
 

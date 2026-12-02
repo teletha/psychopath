@@ -66,8 +66,8 @@ public class File extends Location<File> {
 
     /**
      * Open this file as an archive directory. ZIP archives use the installed ZIP file-system
-     * provider and remain writable; 7z and RAR archives are opened lazily through the native
-     * archive cache and are read-only. This does not unpack entries into a temporary directory.
+     * provider. 7z, RAR and TAR use the native archive provider. Compressed TAR needs
+     * a temporary TAR backing file; individual entries are not unpacked when opening a view.
      *
      * @return the archive root directory
      * @throws java.io.UncheckedIOException if opening the archive fails
@@ -500,7 +500,7 @@ public class File extends Location<File> {
 
     /**
      * Build a stream that unpacks archive entries to the destination {@link Directory}. For
-     * native 7z/RAR archives, selected entries are copied directly from the archive; other
+     * native 7z/RAR/TAR archives, selected entries are copied directly from the archive; other
      * formats retain the existing archive-directory copy route. The supplied options control
      * selection and destination behavior. The stream emits each operated source {@link File};
      * failures are signaled through the returned {@link Signal}.
@@ -1180,31 +1180,28 @@ public class File extends Location<File> {
      * @return An archive.
      */
     private static Path detectFileSystetm(File file) {
-        switch (file.extension().toLowerCase(java.util.Locale.ROOT)) {
-        case "7z":
-        case "rar":
+        if (Archiver7.supports(file)) {
             return Archiver7.open(file).getPath("/");
+        }
 
-        default:
-            for (FileSystemProvider provider : FileSystemProvider.installedProviders()) {
+        for (FileSystemProvider provider : FileSystemProvider.installedProviders()) {
+            try {
+                Path root = provider.newFileSystem(file.path, Map.of()).getPath("/");
+
+                // check file names
+                Files.walk(root).forEach(Path::toString);
+
+                return root;
+            } catch (UnsupportedOperationException e) {
+                // skip
+            } catch (Throwable e) {
                 try {
-                    Path root = provider.newFileSystem(file.path, Map.of()).getPath("/");
-
-                    // check file names
-                    Files.walk(root).forEach(Path::toString);
-
-                    return root;
-                } catch (UnsupportedOperationException e) {
-                    // skip
-                } catch (Throwable e) {
-                    try {
-                        return provider.newFileSystem(file.path, Map.of("encoding", "ISO_8859_1")).getPath("/");
-                    } catch (IOException io) {
-                        throw I.quiet(io);
-                    }
+                    return provider.newFileSystem(file.path, Map.of("encoding", "ISO_8859_1")).getPath("/");
+                } catch (IOException io) {
+                    throw I.quiet(io);
                 }
             }
-            throw new FileSystemNotFoundException(file.path());
         }
+        throw new FileSystemNotFoundException(file.path());
     }
 }

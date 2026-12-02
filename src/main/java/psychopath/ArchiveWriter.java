@@ -20,16 +20,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import net.sf.sevenzipjbinding.IOutCreateArchive7z;
+import net.sf.sevenzipjbinding.IOutCreateArchive;
+import net.sf.sevenzipjbinding.IOutFeatureSetLevel;
 import net.sf.sevenzipjbinding.IOutCreateCallback;
-import net.sf.sevenzipjbinding.IOutItem7z;
+import net.sf.sevenzipjbinding.IOutItemAllFormats;
 import net.sf.sevenzipjbinding.ISequentialInStream;
 import net.sf.sevenzipjbinding.SevenZip;
 import net.sf.sevenzipjbinding.SevenZipException;
 import net.sf.sevenzipjbinding.impl.OutItemFactory;
 import net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream;
 
-/** Creates 7z archives with the SevenZipJBinding native engine. */
+/** Creates archive files with the SevenZipJBinding native engine. */
 final class ArchiveWriter {
 
     /** Supplies the content of one entry. */
@@ -38,7 +39,7 @@ final class ArchiveWriter {
         InputStream open() throws IOException;
     }
 
-    /** One entry to write into a 7z archive. */
+    /** One entry to write into an archive. */
     record Item(String path, boolean directory, long size, FileTime modified, Source data) {
     }
 
@@ -57,7 +58,6 @@ final class ArchiveWriter {
 
     /** Writes the supplied entries to a 7z archive, replacing any existing target. */
     static void write(Path target, List<Item> items) throws IOException {
-        SevenZipRuntime.initialize();
         Set<String> names = new HashSet<>();
         for (Item item : items) {
             if (!names.add(item.path())) throw new IOException("Duplicate archive entry: " + item.path());
@@ -65,24 +65,55 @@ final class ArchiveWriter {
 
         Path parent = target.toAbsolutePath().getParent();
         Files.createDirectories(parent);
-        Path staging = Files.createTempFile(parent, "psychopath-7z-write-", ".tmp");
-        boolean complete = false;
-        try (RandomAccessFile file = new RandomAccessFile(staging.toFile(), "rw");
-                RandomAccessFileOutStream stream = new RandomAccessFileOutStream(file);
-                IOutCreateArchive7z archive = SevenZip.openOutArchive7z()) {
-            file.setLength(0);
-            archive.setLevel(7);
-            archive.createArchive(stream, items.size(), new Callback(items));
-            complete = true;
-        } catch (SevenZipException e) {
-            throw new IOException("Failed to create 7z archive " + target, e);
-        } finally {
-            if (!complete) Files.deleteIfExists(staging);
+        Tarball tarball = Tarball.of(target);
+        if (tarball != null) {
+            if (!tarball.writable()) throw new IOException("No encoder available for TAR format " + tarball);
+            Path plain = Files.createTempFile(parent, "psychopath-tar-write-", ".tar");
+            try {
+                writeArchive(plain, net.sf.sevenzipjbinding.ArchiveFormat.TAR, items);
+                if (tarball.compressed()) {
+                    Path compressed = Files.createTempFile(parent, "psychopath-tar-compress-", ".tmp");
+                    try {
+                        tarball.compress(plain, compressed);
+                        replace(compressed, target);
+                    } finally {
+                        Files.deleteIfExists(compressed);
+                    }
+                } else {
+                    replace(plain, target);
+                }
+            } finally {
+                Files.deleteIfExists(plain);
+            }
+            return;
         }
+        Path staging = Files.createTempFile(parent, "psychopath-7z-write-", ".tmp");
+        try {
+            writeArchive(staging, net.sf.sevenzipjbinding.ArchiveFormat.SEVEN_ZIP, items);
+            replace(staging, target);
+        } finally {
+            Files.deleteIfExists(staging);
+        }
+    }
+
+    static void replace(Path staging, Path target) throws IOException {
         try {
             Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
             Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void writeArchive(Path target, net.sf.sevenzipjbinding.ArchiveFormat format, List<Item> items) throws IOException {
+        SevenZipRuntime.initialize();
+        try (RandomAccessFile file = new RandomAccessFile(target.toFile(), "rw");
+                RandomAccessFileOutStream stream = new RandomAccessFileOutStream(file);
+                IOutCreateArchive<IOutItemAllFormats> archive = SevenZip.openOutArchive(format)) {
+            file.setLength(0);
+            if (archive instanceof IOutFeatureSetLevel level) level.setLevel(7);
+            archive.createArchive(stream, items.size(), new Callback(items));
+        } catch (SevenZipException e) {
+            throw new IOException("Failed to create " + format + " archive " + target, e);
         }
     }
 
@@ -99,7 +130,7 @@ final class ArchiveWriter {
         return value;
     }
 
-    private static final class Callback implements IOutCreateCallback<IOutItem7z> {
+    private static final class Callback implements IOutCreateCallback<IOutItemAllFormats> {
         private final List<Item> items;
 
         Callback(List<Item> items) {
@@ -107,9 +138,9 @@ final class ArchiveWriter {
         }
 
         @Override
-        public IOutItem7z getItemInformation(int index, OutItemFactory<IOutItem7z> factory) throws SevenZipException {
+        public IOutItemAllFormats getItemInformation(int index, OutItemFactory<IOutItemAllFormats> factory) throws SevenZipException {
             Item item = items.get(index);
-            IOutItem7z entry = factory.createOutItem();
+            IOutItemAllFormats entry = factory.createOutItem();
             entry.setPropertyPath(item.path());
             entry.setPropertyIsDir(item.directory());
             entry.setDataSize(item.directory() ? 0L : item.size());

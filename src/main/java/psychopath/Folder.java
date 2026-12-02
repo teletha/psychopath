@@ -209,7 +209,7 @@ public final class Folder implements PathOperatable {
      */
     @Override
     public Signal<Location> observePackingTo(File archive, Function<Option, Option> option) {
-        if (archive.extension().equalsIgnoreCase("7z")) {
+        if (archive.extension().equalsIgnoreCase("7z") || Tarball.of(archive.asJavaPath()) != null) {
             return new Signal<>((observer, disposer) -> {
                 try {
                     java.util.List<ArchiveWriter.Item> items = new java.util.ArrayList<>();

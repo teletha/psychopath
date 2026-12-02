@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import kiss.Signal;
+import net.sf.sevenzipjbinding.ArchiveFormat;
 import net.sf.sevenzipjbinding.ExtractAskMode;
 import net.sf.sevenzipjbinding.ExtractOperationResult;
 import net.sf.sevenzipjbinding.IArchiveExtractCallback;
@@ -52,7 +53,7 @@ class Archiver7 {
     /** Returns whether the source name has a supported archive suffix. */
     static boolean supports(File source) {
         String name = source.name().toLowerCase(java.util.Locale.ROOT);
-        return name.endsWith(".7z") || name.endsWith(".rar");
+        return name.endsWith(".7z") || name.endsWith(".rar") || Tarball.of(source.asJavaPath()) != null;
     }
 
     /** Opens and indexes archive metadata without extracting its contents. */
@@ -60,21 +61,46 @@ class Archiver7 {
         try {
             SevenZipRuntime.initialize();
             Path path = source.asJavaPath().toAbsolutePath().normalize();
+            Tarball tarball = Tarball.of(path);
+            ArchiveFileSystem fileSystem = new ArchiveFileSystem(path, tarball, index(path, tarball));
+            ArchiveOrigins.register(fileSystem.getPath("/"), source.asJavaPath());
+            return fileSystem;
+        } catch (Exception e) {
+            throw kiss.I.quiet(e);
+        }
+    }
+
+    /** The validated metadata and optional temporary backing TAR for one source snapshot. */
+    record Index(BasicFileAttributes attributes, Map<String, ArchiveFileSystem.Entry> entries, Path stagedTar) {
+    }
+
+    static Index index(Path path, Tarball tarball) throws IOException {
+        Path stagedTar = null;
+        try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attrs.isRegularFile()) throw new IOException("Archive source is not a regular file: " + path);
+            if (tarball != null && tarball.compressed()) stagedTar = tarball.decompress(path);
+            Path content = stagedTar == null ? path : stagedTar;
             Map<String, ArchiveFileSystem.Entry> entries = new HashMap<>();
             entries.put("/", new ArchiveFileSystem.Entry("/", -1, true, 0, attrs.lastModifiedTime(), attrs.lastAccessTime(), attrs
                     .creationTime()));
-            try (SeekableByteChannel channel = Files.newByteChannel(path, StandardOpenOption.READ);
-                    IInArchive archive = SevenZip.openInArchive(null, new ChannelInStream(channel))) {
+            try (SeekableByteChannel channel = Files.newByteChannel(content, StandardOpenOption.READ);
+                    IInArchive archive = openArchive(tarball, channel)) {
                 for (int i = 0; i < archive.getNumberOfItems(); i++) {
                     rejectSpecial(archive, i);
                     Object p = archive.getProperty(i, PropID.PATH);
                     String name = p instanceof String ? (String) p : null;
-                    Path validated = safePath(Path.of("/").toAbsolutePath().getRoot(), name);
-                    Path validationRoot = Path.of("/").toAbsolutePath().getRoot();
-                    String relative = validationRoot.relativize(validated).toString().replace('\\', '/').replaceAll("^/+|/+$", "");
                     boolean directory = Boolean.TRUE.equals(archive.getProperty(i, PropID.IS_FOLDER));
+                    if (tarball != null && name != null) {
+                        // tar -cf archive.tar . records a root directory and './' prefixes.
+                        name = name.replace('\\', '/');
+                        boolean rooted = name.startsWith("./");
+                        while (name.startsWith("./")) name = name.substring(2);
+                        if (directory && (name.equals(".") || rooted && name.isEmpty())) continue;
+                    }
+                    Path validationRoot = Path.of("/").toAbsolutePath().getRoot();
+                    Path validated = safePath(validationRoot, name);
+                    String relative = validationRoot.relativize(validated).toString().replace('\\', '/').replaceAll("^/+|/+$", "");
                     if (relative.isEmpty()) throw new IOException("Empty archive entry path");
                     FileTime modified = date(archive.getProperty(i, PropID.LAST_MODIFICATION_TIME), attrs.lastModifiedTime());
                     FileTime accessed = date(archive.getProperty(i, PropID.LAST_ACCESS_TIME), modified);
@@ -103,17 +129,25 @@ class Archiver7 {
                     }
                 }
             }
-            Map<String, ArchiveFileSystem.Entry> ordered = new java.util.TreeMap<>(entries);
             BasicFileAttributes now = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (attrs.size() != now.size() || !attrs.lastModifiedTime().equals(now.lastModifiedTime()) || !java.util.Objects
                     .equals(attrs.fileKey(), now.fileKey()))
                 throw new IOException("Archive source changed while indexing: " + path);
-            ArchiveFileSystem fileSystem = new ArchiveFileSystem(path, attrs, ordered);
-            ArchiveOrigins.register(fileSystem.getPath("/"), source.asJavaPath());
-            return fileSystem;
-        } catch (Exception e) {
-            throw kiss.I.quiet(e);
+            return new Index(attrs, java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(entries)), stagedTar);
+        } catch (IOException | RuntimeException | Error e) {
+            if (stagedTar != null) {
+                try {
+                    Files.deleteIfExists(stagedTar);
+                } catch (IOException cleanup) {
+                    e.addSuppressed(cleanup);
+                }
+            }
+            throw e;
         }
+    }
+
+    private static IInArchive openArchive(Tarball tarball, SeekableByteChannel channel) throws SevenZipException {
+        return SevenZip.openInArchive(tarball == null ? null : ArchiveFormat.TAR, new ChannelInStream(channel));
     }
 
     private static FileTime date(Object value, FileTime fallback) {
@@ -150,8 +184,8 @@ class Archiver7 {
             worker = new Thread(() -> {
                 try {
                     fs.checkSource();
-                    try (SeekableByteChannel channel = Files.newByteChannel(fs.source, StandardOpenOption.READ);
-                            IInArchive archive = SevenZip.openInArchive(null, new ChannelInStream(channel))) {
+                    try (SeekableByteChannel channel = Files.newByteChannel(fs.content(), StandardOpenOption.READ);
+                            IInArchive archive = openArchive(fs.tarball, channel)) {
                         IArchiveExtractCallback callback = new IArchiveExtractCallback() {
                             @Override
                             public ISequentialOutStream getStream(int index, ExtractAskMode mode) {
@@ -296,10 +330,10 @@ class Archiver7 {
         }
     }
 
-    private static final class ChannelInStream implements IInStream {
+    static final class ChannelInStream implements IInStream {
         private final SeekableByteChannel channel;
 
-        private ChannelInStream(SeekableByteChannel channel) {
+        ChannelInStream(SeekableByteChannel channel) {
             this.channel = channel;
         }
 
@@ -410,8 +444,8 @@ class Archiver7 {
                     Map<Integer, Plan> byIndex = plans;
                     OutputStream[] activeOutput = new OutputStream[1];
                     IArchiveExtractCallback callback;
-                    try (SeekableByteChannel channel = Files.newByteChannel(fs.source, StandardOpenOption.READ);
-                            IInArchive archive = SevenZip.openInArchive(null, new ChannelInStream(channel))) {
+                    try (SeekableByteChannel channel = Files.newByteChannel(fs.content(), StandardOpenOption.READ);
+                            IInArchive archive = openArchive(fs.tarball, channel)) {
                         callback = new IArchiveExtractCallback() {
                             private OutputStream out;
 
@@ -517,8 +551,7 @@ class Archiver7 {
             } catch (Throwable e) {
                 observer.error(e);
             }
-            // The metadata-only filesystem owns no native handle; emitted source paths remain
-            // usable.
+             // The filesystem owns no native handle; emitted source paths remain usable.
             return disposer;
         });
     }

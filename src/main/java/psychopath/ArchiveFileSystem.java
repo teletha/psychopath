@@ -11,8 +11,10 @@ package psychopath;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.Cleaner;
 import java.nio.file.ClosedFileSystemException;
 import java.nio.file.FileSystem;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -24,17 +26,25 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
-import java.util.TreeMap;
 import java.util.UUID;
 
 /**
- * Lazily mounted archive metadata filesystem. Archive contents are not
- * materialized on disk; source checks detect ordinary changes, not edits that
+ * Lazily mounted archive metadata filesystem. Compressed TAR archives have a
+ * temporary seekable backing file; other formats use the original file.
+ * Source checks detect ordinary changes, not edits that
  * preserve size, modification time, and file key. Tracked streams are closed on
- * filesystem close. 7z mounts can be updated; RAR mounts remain read-only.
+ * filesystem close.
  */
 final class ArchiveFileSystem extends FileSystem {
+    private static final Cleaner CLEANER = Cleaner.create();
+
     final Path source;
+
+    final Tarball tarball;
+
+    private final StagedTar staging;
+
+    private final Cleaner.Cleanable cleanable;
 
     volatile BasicFileAttributes sourceAttributes;
 
@@ -50,14 +60,39 @@ final class ArchiveFileSystem extends FileSystem {
 
     private final String id = UUID.randomUUID().toString();
 
-    ArchiveFileSystem(Path source, BasicFileAttributes sourceAttributes, Map<String, Entry> entries) {
+    ArchiveFileSystem(Path source, Tarball tarball, Archiver7.Index index) {
         this.source = source;
-        this.sourceAttributes = sourceAttributes;
-        this.entries = Collections.unmodifiableMap(new TreeMap<>(entries));
+        this.tarball = tarball;
+        this.sourceAttributes = index.attributes();
+        this.entries = index.entries();
+        this.staging = index.stagedTar() == null ? null : new StagedTar(index.stagedTar());
+        this.cleanable = staging == null ? null : CLEANER.register(this, staging);
         String name = source.getFileName() == null ? "" : source.getFileName().toString();
-        this.writable = name.toLowerCase(java.util.Locale.ROOT).endsWith(".7z");
+        this.writable = tarball == null ? name.toLowerCase(java.util.Locale.ROOT).endsWith(".7z") : tarball.writable();
         this.provider = ArchiveFileSystemProvider.instance();
         provider.register(this);
+    }
+
+    Path content() {
+        return staging == null ? source : staging.path;
+    }
+
+    /** Removes the backing TAR even if the caller abandons an open mount. */
+    private static final class StagedTar implements Runnable {
+        private volatile Path path;
+
+        StagedTar(Path path) {
+            this.path = path;
+        }
+
+        @Override
+        public void run() {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException ignored) {
+                // Best effort when reclaiming an abandoned mount.
+            }
+        }
     }
 
     /**
@@ -173,17 +208,16 @@ final class ArchiveFileSystem extends FileSystem {
     }
 
     /** Re-indexes this mount after the source archive has been rewritten. */
-    void refresh() {
-        ArchiveFileSystem fresh = Archiver7.open(Locator.file(source));
-        try {
-            sourceAttributes = fresh.sourceAttributes;
-            entries = fresh.entries;
-        } finally {
-            try {
-                fresh.close();
-            } catch (IOException ignored) {
-            }
+    void refresh() throws IOException {
+        Archiver7.Index fresh = Archiver7.index(source, tarball);
+        Path previous = null;
+        if (staging != null) {
+            previous = staging.path;
+            staging.path = fresh.stagedTar();
         }
+        entries = fresh.entries();
+        sourceAttributes = fresh.attributes();
+        if (previous != null) Files.deleteIfExists(previous);
     }
 
     @Override
@@ -192,23 +226,22 @@ final class ArchiveFileSystem extends FileSystem {
     }
 
     @Override
-    public void close() throws IOException {
+    public synchronized void close() throws IOException {
         if (open) {
             open = false;
-            IOException failure = null;
-            List<InputStream> active;
-            synchronized (streams) {
-                active = List.copyOf(streams);
-                streams.clear();
-            }
-            for (InputStream stream : active)
-                try {
-                    stream.close();
-                } catch (IOException e) {
-                    failure = e;
+            try {
+                cancelReaders();
+            } finally {
+                provider.unregister(this);
+                if (cleanable != null) {
+                    // Report explicit close failures; the cleaner also attempts deletion.
+                    try {
+                        Files.deleteIfExists(staging.path);
+                    } finally {
+                        cleanable.clean();
+                    }
                 }
-            provider.unregister(this);
-            if (failure != null) throw failure;
+            }
         }
     }
 

@@ -193,11 +193,12 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
         return a;
     }
 
-    /** Applies an update plan to a writable 7z mount and re-indexes it. */
+    /** Applies an update plan to a writable mount and re-indexes it. */
     private static void apply(ArchiveFileSystem fs, java.util.List<ArchiveUpdater.Operation> operations) throws IOException {
         synchronized (fs) {
             fs.cancelReaders();
-            ArchiveUpdater.update(fs.source, operations);
+            fs.checkSource();
+            ArchiveUpdater.update(fs.source, fs.content(), fs.tarball, operations);
             fs.refresh();
         }
     }
