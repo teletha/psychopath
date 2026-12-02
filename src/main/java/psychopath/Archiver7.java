@@ -45,7 +45,7 @@ import net.sf.sevenzipjbinding.SevenZipException;
 
 /**
  * SevenZip archive indexing, lazy entry streaming, and guarded extraction.
- * Reads support 7z/RAR and TAR with recognized compound compression suffixes;
+ * Reads support 7z, RAR, CAB, CPIO, LZH and TAR with recognized compression suffixes;
  * standalone compression files are not archives. Compressed TAR is decompressed
  * to a temporary seekable backing file whose lifecycle belongs to its mounted
  * filesystem. Streaming uses a bounded queue and reports worker failures when
@@ -57,7 +57,18 @@ class Archiver7 {
     /** Returns whether the source name has a supported archive suffix. */
     static boolean supports(File source) {
         String name = source.name().toLowerCase(java.util.Locale.ROOT);
-        return name.endsWith(".7z") || name.endsWith(".rar") || Tarball.of(source.asJavaPath()) != null;
+        return name.endsWith(".7z") || name.endsWith(".rar") || Tarball.of(source.asJavaPath()) != null
+                || readOnlyFormat(source.asJavaPath()) != null;
+    }
+
+    /** Returns the native handler for an additional read-only archive suffix. */
+    private static ArchiveFormat readOnlyFormat(Path path) {
+        if (path.getFileName() == null) return null;
+        String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+        if (name.endsWith(".cab")) return ArchiveFormat.CAB;
+        if (name.endsWith(".cpio")) return ArchiveFormat.CPIO;
+        if (name.endsWith(".lzh") || name.endsWith(".lha")) return ArchiveFormat.LZH;
+        return null;
     }
 
     /** Opens and indexes archive metadata without extracting its contents. */
@@ -90,7 +101,7 @@ class Archiver7 {
      * temporary file is removed.
      *
      * @param path source archive
-     * @param tarball TAR codec, or {@code null} for 7z/RAR auto-detection
+     * @param tarball TAR codec, or {@code null} for other native archive formats
      * @return immutable metadata snapshot and optional staging path
      * @throws IOException if the source, entries, or snapshot are invalid
      */
@@ -105,14 +116,20 @@ class Archiver7 {
             entries.put("/", new ArchiveFileSystem.Entry("/", -1, true, 0, attrs.lastModifiedTime(), attrs.lastAccessTime(), attrs
                     .creationTime()));
             try (SeekableByteChannel channel = Files.newByteChannel(content, StandardOpenOption.READ);
-                    IInArchive archive = openArchive(tarball, channel)) {
-                for (int i = 0; i < archive.getNumberOfItems(); i++) {
+                    IInArchive archive = openArchive(path, tarball, channel)) {
+                ArchiveFormat format = archive.getArchiveFormat();
+                int count = archive.getNumberOfItems();
+                // The native LZH handler decodes names using the host's code page.
+                List<String> lzhNames = format == ArchiveFormat.LZH ? LzhNames.read(channel, count) : null;
+                for (int i = 0; i < count; i++) {
                     rejectSpecial(archive, i);
-                    Object p = archive.getProperty(i, PropID.PATH);
+                    Object p = lzhNames == null ? archive.getProperty(i, PropID.PATH) : lzhNames.get(i);
                     String name = p instanceof String ? (String) p : null;
                     boolean directory = Boolean.TRUE.equals(archive.getProperty(i, PropID.IS_FOLDER));
-                    if (tarball != null && name != null) {
-                        // tar -cf archive.tar . records a root directory and './' prefixes.
+                    if (format == ArchiveFormat.CPIO && !directory && archive.getProperty(i, PropID.LINKS) instanceof Number links
+                            && links.longValue() > 1) throw new IOException("Hard-linked CPIO entries are not supported");
+                    if ((tarball != null || format == ArchiveFormat.CPIO) && name != null) {
+                        // TAR and CPIO can store an explicit root and './' prefixes.
                         name = name.replace('\\', '/');
                         boolean rooted = name.startsWith("./");
                         while (name.startsWith("./")) name = name.substring(2);
@@ -166,8 +183,8 @@ class Archiver7 {
         }
     }
 
-    private static IInArchive openArchive(Tarball tarball, SeekableByteChannel channel) throws SevenZipException {
-        return SevenZip.openInArchive(tarball == null ? null : ArchiveFormat.TAR, new ChannelInStream(channel));
+    private static IInArchive openArchive(Path source, Tarball tarball, SeekableByteChannel channel) throws SevenZipException {
+        return SevenZip.openInArchive(tarball == null ? readOnlyFormat(source) : ArchiveFormat.TAR, new ChannelInStream(channel));
     }
 
     private static FileTime date(Object value, FileTime fallback) {
@@ -212,7 +229,7 @@ class Archiver7 {
                 try {
                     fs.checkSource();
                     try (SeekableByteChannel channel = Files.newByteChannel(fs.content(), StandardOpenOption.READ);
-                            IInArchive archive = openArchive(fs.tarball, channel)) {
+                            IInArchive archive = openArchive(fs.source, fs.tarball, channel)) {
                         IArchiveExtractCallback callback = new IArchiveExtractCallback() {
                             @Override
                             public ISequentialOutStream getStream(int index, ExtractAskMode mode) {
@@ -229,14 +246,14 @@ class Archiver7 {
                             @Override
                             public void setOperationResult(ExtractOperationResult result) throws SevenZipException {
                                 if (result != ExtractOperationResult.OK)
-                                    throw new SevenZipException("7z extraction failed for " + entry.path() + ": " + result);
+                                    throw new SevenZipException("Archive extraction failed for " + entry.path() + ": " + result);
                             }
 
                             @Override
                             public void reportExtractResult(ReportExtractResultIndexType type, int index, ExtractOperationResult result)
                                     throws SevenZipException {
                                 if (result != ExtractOperationResult.OK)
-                                    throw new SevenZipException("7z extraction failed for " + entry.path() + ": " + result);
+                                    throw new SevenZipException("Archive extraction failed for " + entry.path() + ": " + result);
                             }
 
                             @Override
@@ -472,7 +489,7 @@ class Archiver7 {
                     OutputStream[] activeOutput = new OutputStream[1];
                     IArchiveExtractCallback callback;
                     try (SeekableByteChannel channel = Files.newByteChannel(fs.content(), StandardOpenOption.READ);
-                            IInArchive archive = openArchive(fs.tarball, channel)) {
+                            IInArchive archive = openArchive(fs.source, fs.tarball, channel)) {
                         callback = new IArchiveExtractCallback() {
                             private OutputStream out;
 
@@ -517,7 +534,7 @@ class Archiver7 {
                             public void setOperationResult(ExtractOperationResult result) throws SevenZipException {
                                 try {
                                     closeOutput(result == ExtractOperationResult.OK);
-                                    if (result != ExtractOperationResult.OK) throw new IOException("7z extraction failed: " + result);
+                                    if (result != ExtractOperationResult.OK) throw new IOException("Archive extraction failed: " + result);
                                 } catch (IOException e) {
                                     throw new SevenZipException(e);
                                 }
@@ -526,7 +543,7 @@ class Archiver7 {
                             @Override
                             public void reportExtractResult(ReportExtractResultIndexType type, int index, ExtractOperationResult result)
                                     throws SevenZipException {
-                                if (result != ExtractOperationResult.OK) throw new SevenZipException("7z extraction failed: " + result);
+                                if (result != ExtractOperationResult.OK) throw new SevenZipException("Archive extraction failed: " + result);
                             }
 
                             private void closeOutput(boolean successful) throws IOException {

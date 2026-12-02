@@ -68,8 +68,9 @@ public class File extends Location<File> {
 
     /**
      * Open this file as an archive directory. ZIP archives use the installed ZIP file-system
-     * provider. 7z, RAR and TAR use the native archive provider. Compressed TAR needs
-     * a temporary TAR backing file; individual entries are not unpacked when opening a view.
+     * provider. 7z, RAR, TAR, CAB, CPIO and LZH use the native archive provider.
+     * RAR, CAB, CPIO and LZH views are read-only. Compressed TAR needs a temporary
+     * TAR backing file; individual entries are not unpacked when opening a view.
      * The backing file is removed when the mounted filesystem is closed. Standalone
      * compressed files such as {@code report.gz} are not treated as archives.
      *
@@ -513,7 +514,7 @@ public class File extends Location<File> {
 
     /**
      * Build a stream that unpacks archive entries to the destination {@link Directory}. For
-     * native 7z/RAR/TAR archives, selected entries are copied directly from the archive; other
+     * archives handled by the native provider, selected entries are copied directly from the archive; other
      * formats retain the existing archive-directory copy route. The supplied options control
      * selection and destination behavior. The stream emits each operated source {@link File};
      * failures are signaled through the returned {@link Signal}.

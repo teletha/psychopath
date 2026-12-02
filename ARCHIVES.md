@@ -1,8 +1,9 @@
 # Archive support
 
-ZIP/JAR handling continues to use Java's file-system providers. 7z, RAR and TAR
-use SevenZipJBinding **26.06-2.3**, in-process through JNI. No external `7z`
-executable is needed. RAR remains read-only.
+ZIP/JAR handling continues to use Java's file-system providers. Other supported
+formats use SevenZipJBinding **26.06-2.3**, in-process through JNI. No external `7z`
+executable is needed. RAR, CAB (`.cab`), CPIO (`.cpio`), and LZH (`.lzh`,
+`.lha`) are read-only. CAB support covers single cabinets.
 
 `asArchiveDirectory()`, `unpackTo()` and `packTo()` support `.tar`, GZip
 (`.tar.gz`, `.tgz`), BZip2 (`.tar.bz2`, `.tbz`, `.tbz2`) and XZ (`.tar.xz`,
@@ -16,7 +17,7 @@ dependency. Native platform JARs are not transitive dependencies.
 
 ## First use
 
-The first 7z/RAR/TAR operation selects the native library for the running JVM's
+The first native archive operation selects the native library for the running JVM's
 platform, downloads its version-pinned JAR over HTTPS from Maven Central, verifies
 its embedded expected SHA-256, and loads the extracted native library. ZIP-only
 applications do not trigger this download.
@@ -53,13 +54,17 @@ Locator.file("backup.rar").unpackToTemporary("root/*.txt");
 Locator.file("backup.7z").asArchiveDirectory().walkFile();
 ```
 
-7z/RAR/TAR archives expose a **lazy NIO filesystem**. Mounting an archive
+Native archives expose a **lazy NIO filesystem**. Mounting an archive
 indexes names and basic attributes, including implicit parent directories, without
 extracting file contents. Listing, glob matching, size and timestamp queries use
 that metadata. A compressed tarball is first decompressed into one temporary
 seekable TAR file, not a directory of extracted entries. Close the filesystem
 to remove this backing file promptly. Unsafe entry paths, links and conflicting names are rejected before
 the view is published. ZIP/JAR continue to use the existing writable Java ZipFS.
+
+For Japanese names, CAB's UTF-8 name flag and UTF-8 CPIO names are handled by
+the native reader. LZH names are read from the entry headers, decoding valid
+UTF-8 first and falling back to Windows-31J (CP932) for legacy Japanese names.
 
 Reading an entry opens its own native archive session. Decompressed bytes pass
 through a bounded Java queue, not a temporary file or an entry-sized byte array.
@@ -103,8 +108,8 @@ Unchanged
 entries are copied by the native engine without decompression or recompression.
 For compressed TAR, the rewritten TAR is recompressed as a whole.
 The rewrite is serialized per mount and replaces the source atomically; active
-readers are cancelled first. A failure leaves the original archive intact. RAR
-views remain read-only because RAR cannot be created or updated.
+readers are cancelled first. A failure leaves the original archive intact.
+RAR, CAB, CPIO and LZH views remain read-only.
 
 Paths have no corresponding `java.io.File`. Before opening content,
 source size, modification time and file key are compared with the indexed
@@ -126,7 +131,7 @@ a sandbox against another process concurrently replacing destination directories
 ZIP/JAR entries use the standard `jar:` URI, for example
 `jar:file:///D:/.../root.zip!/root/1.txt`.
 
-7z/RAR/TAR entries use a `sevenzip:` URI with the same shape as a `jar:` URI:
+Native archive entries use a `sevenzip:` URI with the same shape as a `jar:` URI:
 
 ```text
 sevenzip:file:///D:/.../root.7z!/root/1.txt#mount=<mount-id>
@@ -158,7 +163,7 @@ archive.7z!/documents/readme.txt
     -> its containing directory
 ```
 
-This works with ZIP/JAR and 7z/RAR/TAR, including nested archives. Ordinary steps
+This works with ZIP/JAR and native archives, including nested archives. Ordinary steps
 return directories; archive-boundary steps return files. `upper()` returns `null`
 at an ordinary filesystem root or a parentless relative path. Only actual archive
 roots cross the boundary. It does not change NIO `Path.getParent()` semantics or

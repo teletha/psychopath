@@ -67,7 +67,7 @@ final class ArchiveFileSystem extends FileSystem {
      * Creates and registers a mount from an already validated metadata index.
      *
      * @param source original archive path
-     * @param tarball TAR codec, or {@code null} for a 7z-family archive
+     * @param tarball TAR codec, or {@code null} for other native archive formats
      * @param index indexed source snapshot and optional staged TAR
      */
     ArchiveFileSystem(Path source, Tarball tarball, Archiver7.Index index) {
