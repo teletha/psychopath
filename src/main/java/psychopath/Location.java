@@ -248,6 +248,47 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
     }
 
     /**
+     * Returns the lexical parent of this location without accessing the filesystem
+     * or normalizing the path. At a genuine archive root, crosses the virtual
+     * boundary to the archive's source {@link File}, using the source recorded by
+     * {@link ArchiveOrigins}; this applies to ZIP, JAR, 7z, RAR, and nested archives.
+     * Thus an entry ascends through its inner directories, then the archive root,
+     * then the source file and its parent. Ordinary filesystem roots and parentless
+     * relative paths have no upper location. Unlike {@link #parent()}, which returns
+     * a {@link Directory}, this method may return the source archive as a {@link File}.
+     *
+     * @return the lexical parent or archive source location, or {@code null} when
+     *         an ordinary root or parentless relative path has no upper location
+     */
+    public final Location upper() {
+        Path parent = path.getParent();
+        if (parent != null) {
+            return Locator.directory(parent);
+        }
+        if (path.getRoot() == null || !path.equals(path.getRoot())) {
+            return null;
+        }
+        if (path.getNameCount() == 0) {
+            Path source = ArchiveOrigins.source(path.getFileSystem());
+            if (source != null) {
+                return Locator.file(source);
+            }
+            String scheme = path.getFileSystem().provider().getScheme();
+            if (scheme.equalsIgnoreCase("jar")) {
+                String part = path.toUri().getRawSchemeSpecificPart();
+                int boundary = part.lastIndexOf("!/");
+                if (boundary >= 0) {
+                    URI sourceUri = URI.create(part.substring(0, boundary));
+                    if (sourceUri.getScheme() != null && sourceUri.getScheme().equalsIgnoreCase("file")) {
+                        return Locator.file(Path.of(sourceUri));
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * Return a {@link Signal} to iterate over all entries in this {@link Location}. The entry
      * returned by the directory stream's {@link DirectoryStream#iterator iterator} are of type
      * {@code

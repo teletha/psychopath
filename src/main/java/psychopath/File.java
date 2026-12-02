@@ -65,12 +65,17 @@ public class File extends Location<File> {
     }
 
     /**
-     * Cast to directory based on archive.
-     * 
-     * @return
+     * Open this file as an archive directory. ZIP archives use the installed ZIP file-system
+     * provider and remain writable; 7z and RAR archives are opened lazily through the native
+     * archive cache and are read-only. This does not unpack entries into a temporary directory.
+     *
+     * @return the archive root directory
+     * @throws java.io.UncheckedIOException if opening the archive fails
      */
     public Directory asArchiveDirectory() {
-        return new Directory(detectFileSystetm(this), true);
+        Path root = detectFileSystetm(this);
+        ArchiveOrigins.register(root, path);
+        return new Directory(root, true);
     }
 
     /**
@@ -292,6 +297,7 @@ public class File extends Location<File> {
      * </p>
      *
      * @param destination An output {@link Path} object which can be file or directory.
+     * A read-only archive entry rejects the move before any destination side effects.
      */
     public Signal<Location> observeMovingTo(File destination) {
         return observeMovingTo(destination, Function.identity());
@@ -319,6 +325,9 @@ public class File extends Location<File> {
 
         return new Signal<>((observer, disposer) -> {
             try {
+                if (path.getFileSystem() instanceof ArchiveFileSystem) {
+                    throw new java.nio.file.ReadOnlyFileSystemException();
+                }
                 if (isPresent() && !disposer.isDisposed() && o.canReplace(path, destination.path)) {
                     observer.accept(this);
 
@@ -484,7 +493,11 @@ public class File extends Location<File> {
     }
 
     /**
-     * Build stream that unpack archive file to the destination {@link Directory}.
+     * Build a stream that unpacks archive entries to the destination {@link Directory}. For
+     * native 7z/RAR archives, selected entries are copied directly from the archive; other
+     * formats retain the existing archive-directory copy route. The supplied options control
+     * selection and destination behavior. The stream emits each operated source {@link File};
+     * failures are signaled through the returned {@link Signal}.
      * 
      * @param destination A destination {@link Directory}.
      * @param patterns A list of glob patterns to accept file by its name.
@@ -502,6 +515,9 @@ public class File extends Location<File> {
      * @return A event stream which emits operated {@link File}s.
      */
     public final Signal<File> observeUnpackingTo(Directory destination, Function<Option, Option> option) {
+        if (Archiver7.supports(this)) {
+            return Archiver7.unpack(this, destination, option);
+        }
         return asArchive().observeCopyingTo(destination, option).as(File.class);
     }
 
@@ -1158,10 +1174,10 @@ public class File extends Location<File> {
      * @return An archive.
      */
     private static Path detectFileSystetm(File file) {
-        switch (file.extension()) {
+        switch (file.extension().toLowerCase(java.util.Locale.ROOT)) {
         case "7z":
         case "rar":
-            return Archiver7.unpack(file).path;
+            return Archiver7.open(file).getPath("/");
 
         default:
             for (FileSystemProvider provider : FileSystemProvider.installedProviders()) {

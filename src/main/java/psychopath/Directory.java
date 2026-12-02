@@ -173,6 +173,9 @@ public class Directory extends Location<Directory> {
     private <L extends Location> Signal<L> walk(Class<L> clazz, Directory out, int type, Function<Option, Option> option) {
         return new Signal<L>((observer, disposer) -> {
             try {
+                if (type == 1 && path.getFileSystem() instanceof ArchiveFileSystem) {
+                    throw new java.nio.file.ReadOnlyFileSystemException();
+                }
                 Option o = option.apply(new Option());
                 if (o.sync) {
                     out.walkFileWithBase(sub -> sub.glob(o.patterns)).to(x -> {
