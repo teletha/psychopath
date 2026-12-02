@@ -15,7 +15,7 @@ public class Project extends bee.api.Project {
 
     {
         product("io.github.teletha", "psychopath", ref("version.txt"));
-        require(SourceVersion.latest(), SourceVersion.RELEASE_21);
+        require(SourceVersion.latest(), SourceVersion.RELEASE_25);
 
         require("io.github.teletha", "sinobu");
         require("net.sf.sevenzipjbinding", "sevenzipjbinding");
