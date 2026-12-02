@@ -72,7 +72,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Retrieve the base name of this {@link Location}.
-     * 
+     *
      * @return A base name.
      */
     public final String base() {
@@ -83,7 +83,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Locate {@link Location} with the specified new base name, but extension is same.
-     * 
+     *
      * @param newBaseName A new base name.
      * @return New located {@link Location}.
      */
@@ -94,7 +94,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Retrieve the extension of this {@link Location}.
-     * 
+     *
      * @return An extension or empty if it has no extension.
      */
     public final String extension() {
@@ -105,7 +105,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Locate {@link Location} with the specified new extension, but base name is same.
-     * 
+     *
      * @param newExtension A new extension.
      * @return New located {@link Location}.
      */
@@ -119,7 +119,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Returns the path expression of this {@link Location}.
-     * 
+     *
      * @return A path to this {@link Location}.
      */
     public final String path() {
@@ -132,11 +132,13 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Returns the external form of this {@link Location}.
-     * 
+     *
      * @return An external form to this {@link Location}.
      */
     public final String externalForm() {
         try {
+            if (!"file".equalsIgnoreCase(path.getFileSystem().provider().getScheme()))
+                return asURI().toString();
             return asJavaFile().toURI().toURL().toExternalForm();
         } catch (MalformedURLException e) {
             throw I.quiet(e);
@@ -590,7 +592,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Retrieve the {@link BasicFileAttributes} of this {@link Location}.
-     * 
+     *
      * @return A {@link BasicFileAttributes}.
      */
     public final BasicFileAttributes attribute(LinkOption... options) {
@@ -603,7 +605,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Retrieve the {@link BasicFileAttributeView} of this {@link Location}.
-     * 
+     *
      * @return A {@link BasicFileAttributeView}.
      */
     public final BasicFileAttributeView attributeView(LinkOption... options) {
@@ -637,7 +639,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
     /**
      * Tests whether this location does not exist or not. This method is intended for cases where it
      * is required to take action when it can be confirmed that a file does not exist.
-     * 
+     *
      * @param options options indicating how symbolic links are handled
      * @return {@code true} if the file does not exist; {@code false} if the file exists or its
      *         existence cannot be determined
@@ -649,7 +651,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
     /**
      * Tests whether this location does exist or not. This method is intended for cases where it is
      * required to take action when it can be confirmed that a file does exist.
-     * 
+     *
      * @param options options indicating how symbolic links are handled
      * @return {@code false} if the file does not exist; {@code true} if the file exists or its
      *         existence cannot be determined
@@ -740,7 +742,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test whether this location indicates root or not.
-     * 
+     *
      * @return
      */
     public final boolean isRoot() {
@@ -749,7 +751,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test whether this location is older than the specified location or not.
-     * 
+     *
      * @return
      */
     public final boolean isBefore(Location other) {
@@ -758,7 +760,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test whether this location is newer than the specified location or not.
-     * 
+     *
      * @return
      */
     public final boolean isAfter(Location other) {
@@ -768,7 +770,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
     /**
      * Convert to {@link Directory} if it is possible. If this {@link Location} indicate
      * {@link File}, throw error.
-     * 
+     *
      * @throws IllegalStateException If this {@link Location} is NOT {@link Directory}.
      * @return {@link Directory} interface.
      */
@@ -783,7 +785,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
     /**
      * Convert to {@link File} if it is possible. If this {@link Location} indicate
      * {@link Directory}, throw error.
-     * 
+     *
      * @throws IllegalStateException If this {@link Location} is NOT {@link File}.
      * @return {@link File} interface.
      */
@@ -841,7 +843,10 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
      */
     public final URL asURL() {
         try {
-            return asURI().toURL();
+            URI uri = asURI();
+            if ("sevenzip".equalsIgnoreCase(uri.getScheme()))
+                return new URL(null, uri.toString(), new ArchiveUrlHandler());
+            return uri.toURL();
         } catch (MalformedURLException e) {
             throw I.quiet(e);
         }
@@ -849,14 +854,14 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Create this {@link Location} with the specified attributes.
-     * 
+     *
      * @return
      */
     public abstract Self create();
 
     /**
      * Delete this {@link Location} when JVM is shutdowned.
-     * 
+     *
      * @return
      */
     public Self deleteOnExit() {
@@ -874,7 +879,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Move to the parent {@link Directory}.
-     * 
+     *
      * @return A new moved location in the parent {@link Directory} (NOT parent directory).
      */
     public final Self moveUp() {
@@ -883,7 +888,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Rename to the specified name.
-     * 
+     *
      * @param name A new name.
      * @param options A set of copy options.
      * @return A new renamed location in same {@link Directory}.
@@ -949,7 +954,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test matching the specified pattern to this {@link Location}.
-     * 
+     *
      * @param pattern A glob pattern.
      * @return A result.
      */
@@ -965,7 +970,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test matching the specified pattern to this {@link Location}.
-     * 
+     *
      * @param patterns A set of glob patterns.
      * @return A result.
      */
@@ -975,7 +980,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Test matching the specified pattern to this {@link Location}.
-     * 
+     *
      * @param patterns A set of glob patterns.
      * @return A result.
      */
@@ -1026,7 +1031,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Convert from {@link Path}.
-     * 
+     *
      * @param path A target path.
      * @return The {@link Location}.
      */
@@ -1034,7 +1039,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Intercept serialization.
-     * 
+     *
      * @param out
      * @throws IOException
      */
@@ -1044,7 +1049,7 @@ public abstract class Location<Self extends Location> implements Comparable<Loca
 
     /**
      * Intercept deserialization.
-     * 
+     *
      * @param in
      * @throws IOException
      * @throws ClassNotFoundException

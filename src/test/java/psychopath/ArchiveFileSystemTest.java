@@ -76,10 +76,11 @@ class ArchiveFileSystemTest {
     }
 
     @Test
-    void moveFromReadOnlyArchiveFailsBeforeCreatingDestination() throws Exception {
-        Directory mounted = Locator.file("src/test/resources/root.7z").asArchiveDirectory();
+    void moveFromReadOnlyRarFailsBeforeCreatingDestination() throws Exception {
+        Directory mounted = Locator.file("src/test/resources/root.rar").asArchiveDirectory();
         Path destination = temp.resolve("must-not-exist");
         try {
+            assertTrue(mounted.asJavaPath().getFileSystem().isReadOnly());
             assertThrows(java.nio.file.ReadOnlyFileSystemException.class,
                     () -> mounted.moveTo(Locator.directory(destination)));
             assertFalse(Files.exists(destination));
@@ -89,20 +90,24 @@ class ArchiveFileSystemTest {
     }
 
     @Test
-    void zipRemainsWritableZipFsAndSevenZipReadsAreSeekableAndReadOnly() throws Exception {
+    void zipAndSevenZipViewsAreWritableAndSeekable() throws Exception {
         Path zipCopy = temp.resolve("writable.zip");
         Files.copy(Path.of("src/test/resources/root.zip"), zipCopy);
+        Path sevenCopy = temp.resolve("writable.7z");
+        Files.copy(Path.of("src/test/resources/root.7z"), sevenCopy);
         Directory zip = Locator.file(zipCopy).asArchiveDirectory();
-        Directory seven = Locator.file("src/test/resources/root.7z").asArchiveDirectory();
+        Directory seven = Locator.file(sevenCopy).asArchiveDirectory();
         try {
             assertEquals("jar", zip.asJavaPath().getFileSystem().provider().getScheme());
             assertFalse(zip.asJavaPath().getFileSystem().isReadOnly());
             Path added = zip.asJavaPath().resolve("new.txt");
             Files.writeString(added, "ok");
             assertEquals("ok", Files.readString(added));
+
+            assertFalse(seven.asJavaPath().getFileSystem().isReadOnly());
+            seven.file("new.txt").text("written");
+            assertEquals("written", seven.file("new.txt").text());
             var path = seven.directory("root").file("1.txt").asJavaPath();
-            assertTrue(path.getFileSystem().isReadOnly());
-            assertThrows(ReadOnlyFileSystemException.class, () -> Files.writeString(path, "no"));
             try (SeekableByteChannel channel = Files.newByteChannel(path, StandardOpenOption.READ)) {
                 ByteBuffer small = ByteBuffer.allocate(3);
                 assertTrue(channel.read(small) > 0);
@@ -258,6 +263,73 @@ class ArchiveFileSystemTest {
                                 throw new java.io.UncheckedIOException(e);
                             }
                         });
+            }
+        }
+    }
+
+    @Test
+    void packToWritesRealSevenZipArchives() throws Exception {
+        Directory source = Locator.directory(temp.resolve("pack-source"));
+        source.file("1.txt").text("one");
+        source.directory("sub").file("2.txt").text("two-two");
+
+        File target = Locator.file(temp.resolve("packed.7z"));
+        source.packTo(target);
+        Directory root = target.asArchiveDirectory();
+        try {
+            assertEquals("sevenzip", root.asJavaPath().getFileSystem().provider().getScheme());
+            assertEquals("one", root.file("pack-source/1.txt").text());
+            assertEquals("two-two", root.file("pack-source/sub/2.txt").text());
+        } finally {
+            root.asJavaPath().getFileSystem().close();
+        }
+
+        File stripped = Locator.file(temp.resolve("stripped.7z"));
+        source.packTo(stripped, option -> option.strip());
+        Directory strippedRoot = stripped.asArchiveDirectory();
+        try {
+            assertEquals("one", strippedRoot.file("1.txt").text());
+            assertEquals("two-two", strippedRoot.file("sub/2.txt").text());
+        } finally {
+            strippedRoot.asJavaPath().getFileSystem().close();
+        }
+    }
+
+    @Test
+    void sevenZipEntriesCanBeCreatedUpdatedDeletedMovedAndRetimed() throws Exception {
+        Path archive = temp.resolve("editable.7z");
+        Files.copy(Path.of("src/test/resources/root.7z"), archive);
+        Directory root = Locator.file(archive).asArchiveDirectory();
+        try {
+            assertFalse(root.asJavaPath().getFileSystem().isReadOnly());
+            root.file("root/1.txt").text("CHANGED");
+            assertEquals("CHANGED", root.file("root/1.txt").text());
+            root.file("new.txt").text("CREATED");
+            assertEquals("CREATED", root.file("new.txt").text());
+            Files.createDirectory(root.asJavaPath().resolve("emptydir"));
+            assertTrue(Files.isDirectory(root.asJavaPath().resolve("emptydir")));
+            root.file("new.txt").delete();
+            assertTrue(root.file("new.txt").isAbsent());
+            root.file("root/2.txt").moveTo(root.directory("root"));
+            assertTrue(root.file("root/2.txt").isPresent());
+            Files.setLastModifiedTime(root.file("root/1.txt").asJavaPath(),
+                    java.nio.file.attribute.FileTime.from(java.time.Instant.ofEpochMilli(1600000000000L)));
+            assertEquals(1600000000000L, root.file("root/1.txt").lastModifiedMilli());
+        } finally {
+            root.asJavaPath().getFileSystem().close();
+        }
+    }
+
+    @Test
+    void archiveUrlsAndExternalFormsWorkForBothFormats() throws Exception {
+        for (String extension : new String[] {"zip", "7z"}) {
+            Directory root = Locator.file("src/test/resources/root." + extension).asArchiveDirectory();
+            try {
+                File entry = root.file("root/1.txt");
+                assertEquals("1", new String(entry.asURL().openStream().readAllBytes()));
+                assertTrue(entry.externalForm().endsWith("!/root/1.txt") || entry.externalForm().contains("!/root/1.txt"));
+            } finally {
+                root.asJavaPath().getFileSystem().close();
             }
         }
     }

@@ -24,6 +24,7 @@ import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
@@ -31,6 +32,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.ProviderMismatchException;
 import java.nio.file.ReadOnlyFileSystemException;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -185,10 +187,95 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
         }
     }
 
-    private ArchivePath path(Path p) {
+    private static ArchivePath path(Path p) {
         if (!(p instanceof ArchivePath a)) throw new ProviderMismatchException();
         a.fs.ensureOpen();
         return a;
+    }
+
+    /** Applies an update plan to a writable 7z mount and re-indexes it. */
+    private static void apply(ArchiveFileSystem fs, java.util.List<ArchiveUpdater.Operation> operations) throws IOException {
+        synchronized (fs) {
+            fs.cancelReaders();
+            ArchiveUpdater.update(fs.source, operations);
+            fs.refresh();
+        }
+    }
+
+    /** Builds the keep plan for all real entries except the supplied paths. */
+    private static java.util.List<ArchiveUpdater.Operation> keep(ArchiveFileSystem fs, java.util.Set<String> excluded) {
+        java.util.List<ArchiveUpdater.Operation> operations = new ArrayList<>();
+        for (ArchiveFileSystem.Entry entry : fs.entries.values())
+            if (entry.index() >= 0 && !excluded.contains(entry.path()))
+                operations.add(ArchiveUpdater.keep(entry.index()));
+        return operations;
+    }
+
+    private static void writable(ArchiveFileSystem fs) {
+        if (!fs.writable) throw new ReadOnlyFileSystemException();
+    }
+
+    /** Stages output bytes and writes them into the 7z archive when closed. */
+    private static final class WriteStream extends java.io.OutputStream {
+        private final ArchiveFileSystem fs;
+        private final String key;
+        private final Path staging;
+        private final java.io.OutputStream output;
+        private final java.time.Instant modified = java.time.Instant.now();
+        private boolean closed;
+
+        WriteStream(ArchivePath path, boolean append) throws IOException {
+            fs = path.fs;
+            writable(fs);
+            fs.checkSource();
+            key = path.toAbsolutePath().normalize().toString();
+            staging = Files.createTempFile(fs.source.toAbsolutePath().getParent(), "psychopath-7z-write-", ".tmp");
+            output = Files.newOutputStream(staging, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+            if (append) {
+                ArchiveFileSystem.Entry entry = entry(path);
+                try (InputStream in = Archiver7.openStream(fs, entry)) {
+                    in.transferTo(output);
+                }
+            }
+        }
+
+        @Override
+        public void write(int value) throws IOException {
+            output.write(value);
+        }
+
+        @Override
+        public void write(byte[] data, int offset, int length) throws IOException {
+            output.write(data, offset, length);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            output.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) return;
+            closed = true;
+            IOException failure = null;
+            try {
+                output.close();
+                long size = Files.size(staging);
+                ArchiveFileSystem.Entry previous = fs.entries.get(key);
+                FileTime time = FileTime.from(modified);
+                java.util.List<ArchiveUpdater.Operation> operations = keep(fs, java.util.Set.of(key));
+                operations.add(previous != null && previous.index() >= 0
+                        ? ArchiveUpdater.replaceFile(previous.index(), key, size, time, () -> Files.newInputStream(staging))
+                        : ArchiveUpdater.addFile(key, size, time, () -> Files.newInputStream(staging)));
+                apply(fs, operations);
+            } catch (IOException e) {
+                failure = e;
+            } finally {
+                Files.deleteIfExists(staging);
+            }
+            if (failure != null) throw failure;
+        }
     }
 
     /** Opens a lazy extraction stream for a regular archive entry. */
@@ -205,12 +292,42 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
         return p.fs.track(Archiver7.openStream(p.fs, e));
     }
 
-    private ArchiveFileSystem.Entry entry(ArchivePath p) throws IOException {
+    private static ArchiveFileSystem.Entry entry(ArchivePath p) throws IOException {
         p.fs.checkSource();
         String key = p.toAbsolutePath().normalize().toString();
         var e = p.fs.entries.get(key);
         if (e == null) throw new NoSuchFileException(key);
         return e;
+    }
+
+    /** Opens an output stream that commits the entry when closed. */
+    @Override
+    public java.io.OutputStream newOutputStream(Path path, OpenOption... options) throws IOException {
+        ArchivePath p = path(path);
+        boolean append = false;
+        for (OpenOption option : options) {
+            if (option == StandardOpenOption.WRITE || option == StandardOpenOption.CREATE
+                    || option == StandardOpenOption.CREATE_NEW || option == StandardOpenOption.TRUNCATE_EXISTING)
+                continue;
+            if (option == StandardOpenOption.APPEND) {
+                append = true;
+                continue;
+            }
+            throw new UnsupportedOperationException("Unsupported open option: " + option);
+        }
+        if (append == false && java.util.Arrays.asList(options).contains(StandardOpenOption.CREATE_NEW)
+                && fsEntryOrNull(p) != null) throw new java.nio.file.FileAlreadyExistsException(path.toString());
+        if (entryOrNull(p) != null && entryOrNull(p).isDirectory()) throw new FileSystemException(path.toString(), null, "Is a directory");
+        return new WriteStream(p, append);
+    }
+
+    private static ArchiveFileSystem.Entry entryOrNull(ArchivePath p) throws IOException {
+        p.fs.checkSource();
+        return p.fs.entries.get(p.toAbsolutePath().normalize().toString());
+    }
+
+    private static ArchiveFileSystem.Entry fsEntryOrNull(ArchivePath p) throws IOException {
+        return entryOrNull(p);
     }
 
     /** Opens a read-only channel that seeks by reopening and skipping as needed. */
@@ -346,23 +463,71 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
     }
 
     @Override
-    public void createDirectory(Path dir, FileAttribute<?>... attrs) {
-        throw new ReadOnlyFileSystemException();
+    public void createDirectory(Path dir, FileAttribute<?>... attrs) throws IOException {
+        ArchivePath p = path(dir);
+        writable(p.fs);
+        String key = p.toAbsolutePath().normalize().toString();
+        if (entryOrNull(p) != null) throw new java.nio.file.FileAlreadyExistsException(dir.toString());
+        java.util.List<ArchiveUpdater.Operation> operations = keep(p.fs, java.util.Set.of());
+        operations.add(ArchiveUpdater.addDirectory(key, FileTime.from(java.time.Instant.now())));
+        apply(p.fs, operations);
     }
 
     @Override
-    public void delete(Path path) {
-        throw new ReadOnlyFileSystemException();
+    public void delete(Path path) throws IOException {
+        ArchivePath p = path(path);
+        writable(p.fs);
+        String key = p.toAbsolutePath().normalize().toString();
+        if (entryOrNull(p) == null) throw new NoSuchFileException(key);
+        java.util.Set<String> excluded = new java.util.HashSet<>();
+        for (String existing : p.fs.entries.keySet())
+            if (existing.equals(key) || existing.startsWith(key + "/")) excluded.add(existing);
+        apply(p.fs, keep(p.fs, excluded));
     }
 
     @Override
-    public void copy(Path source, Path target, CopyOption... options) {
-        throw new ReadOnlyFileSystemException();
+    public void copy(Path source, Path target, CopyOption... options) throws IOException {
+        copyOrMove(source, target, false, options);
     }
 
     @Override
-    public void move(Path source, Path target, CopyOption... options) {
-        throw new ReadOnlyFileSystemException();
+    public void move(Path source, Path target, CopyOption... options) throws IOException {
+        copyOrMove(source, target, true, options);
+    }
+
+    private static void copyOrMove(Path source, Path target, boolean move, CopyOption... options) throws IOException {
+        ArchivePath from = path(source), to = path(target);
+        if (from.fs != to.fs) throw new ProviderMismatchException();
+        writable(from.fs);
+        String fromKey = from.toAbsolutePath().normalize().toString();
+        String toKey = to.toAbsolutePath().normalize().toString();
+        ArchiveFileSystem.Entry original = entryOrNull(from);
+        if (original == null) throw new NoSuchFileException(fromKey);
+        if (entryOrNull(to) != null && !java.util.Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING))
+            throw new java.nio.file.FileAlreadyExistsException(toKey);
+        Path staging = Files.createTempFile(from.fs.source.toAbsolutePath().getParent(), "psychopath-7z-copy-", ".tmp");
+        try {
+            if (!original.directory()) {
+                try (InputStream in = Archiver7.openStream(from.fs, original);
+                        java.io.OutputStream out = Files.newOutputStream(staging, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    in.transferTo(out);
+                }
+            }
+            java.util.Set<String> excluded = new java.util.HashSet<>();
+            if (move)
+                for (String existing : from.fs.entries.keySet())
+                    if (existing.equals(fromKey) || existing.startsWith(fromKey + "/")) excluded.add(existing);
+            excluded.add(toKey);
+            java.util.List<ArchiveUpdater.Operation> operations = keep(from.fs, excluded);
+            long size = original.directory() ? 0 : Files.size(staging);
+            FileTime time = original.modified() == null ? FileTime.from(java.time.Instant.now()) : original.modified();
+            operations.add(original.directory()
+                    ? ArchiveUpdater.addDirectory(toKey, time)
+                    : ArchiveUpdater.addFile(toKey, size, time, () -> Files.newInputStream(staging)));
+            apply(from.fs, operations);
+        } finally {
+            Files.deleteIfExists(staging);
+        }
     }
 
     @Override
@@ -387,7 +552,7 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
     public void checkAccess(Path path, AccessMode... modes) throws IOException {
         ArchivePath p = path(path);
         for (AccessMode m : modes)
-            if (m != AccessMode.READ) throw new AccessDeniedException(path.toString());
+            if (m != AccessMode.READ && !(m == AccessMode.WRITE && p.fs.writable)) throw new AccessDeniedException(path.toString());
         entry(p);
     }
 
@@ -407,8 +572,15 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
             }
 
             @Override
-            public void setTimes(FileTime m, FileTime a, FileTime c) {
-                throw new ReadOnlyFileSystemException();
+            public void setTimes(FileTime m, FileTime a, FileTime c) throws IOException {
+                writable(p.fs);
+                if (m == null) return;
+                String key = p.toAbsolutePath().normalize().toString();
+                ArchiveFileSystem.Entry entry = entryOrNull(p);
+                if (entry == null) throw new NoSuchFileException(key);
+                java.util.List<ArchiveUpdater.Operation> operations = keep(p.fs, java.util.Set.of(key));
+                operations.add(ArchiveUpdater.replaceProperties(entry.index(), key, m));
+                apply(p.fs, operations);
             }
         });
     }
@@ -446,7 +618,15 @@ final class ArchiveFileSystemProvider extends FileSystemProvider {
     }
 
     @Override
-    public void setAttribute(Path path, String attribute, Object value, LinkOption... options) {
-        throw new ReadOnlyFileSystemException();
+    public void setAttribute(Path path, String attribute, Object value, LinkOption... options) throws IOException {
+        if (attribute.equals("lastModifiedTime") && value instanceof FileTime time) {
+            getFileAttributeView(path, BasicFileAttributeView.class, options).setTimes(time, null, null);
+            return;
+        }
+        if (attribute.equals("basic:lastModifiedTime") && value instanceof FileTime time) {
+            getFileAttributeView(path, BasicFileAttributeView.class, options).setTimes(time, null, null);
+            return;
+        }
+        throw new UnsupportedOperationException(attribute);
     }
 }

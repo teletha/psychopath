@@ -28,17 +28,19 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /**
- * Read-only, lazily mounted archive metadata filesystem. Archive contents are not
+ * Lazily mounted archive metadata filesystem. Archive contents are not
  * materialized on disk; source checks detect ordinary changes, not edits that
  * preserve size, modification time, and file key. Tracked streams are closed on
- * filesystem close.
+ * filesystem close. 7z mounts can be updated; RAR mounts remain read-only.
  */
 final class ArchiveFileSystem extends FileSystem {
     final Path source;
 
-    final BasicFileAttributes sourceAttributes;
+    volatile BasicFileAttributes sourceAttributes;
 
-    final Map<String, Entry> entries;
+    volatile Map<String, Entry> entries;
+
+    final boolean writable;
 
     private final Set<InputStream> streams = Collections.synchronizedSet(new HashSet<>());
 
@@ -52,6 +54,8 @@ final class ArchiveFileSystem extends FileSystem {
         this.source = source;
         this.sourceAttributes = sourceAttributes;
         this.entries = Collections.unmodifiableMap(new TreeMap<>(entries));
+        String name = source.getFileName() == null ? "" : source.getFileName().toString();
+        this.writable = name.toLowerCase(java.util.Locale.ROOT).endsWith(".7z");
         this.provider = ArchiveFileSystemProvider.instance();
         provider.register(this);
     }
@@ -150,6 +154,38 @@ final class ArchiveFileSystem extends FileSystem {
         return id;
     }
 
+    /** Closes active content readers without closing this filesystem. */
+    void cancelReaders() throws IOException {
+        List<InputStream> active;
+        synchronized (streams) {
+            active = List.copyOf(streams);
+            streams.clear();
+        }
+        IOException failure = null;
+        for (InputStream stream : active) {
+            try {
+                stream.close();
+            } catch (IOException e) {
+                failure = e;
+            }
+        }
+        if (failure != null) throw failure;
+    }
+
+    /** Re-indexes this mount after the source archive has been rewritten. */
+    void refresh() {
+        ArchiveFileSystem fresh = Archiver7.open(Locator.file(source));
+        try {
+            sourceAttributes = fresh.sourceAttributes;
+            entries = fresh.entries;
+        } finally {
+            try {
+                fresh.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
     @Override
     public ArchiveFileSystemProvider provider() {
         return provider;
@@ -183,7 +219,7 @@ final class ArchiveFileSystem extends FileSystem {
 
     @Override
     public boolean isReadOnly() {
-        return true;
+        return !writable;
     }
 
     @Override

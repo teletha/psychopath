@@ -2,7 +2,9 @@
 
 ZIP/JAR handling continues to use Java's file-system providers. Reading 7z and
 RAR archives uses SevenZipJBinding **26.06-2.3**, in-process through JNI. No
-external `7z` executable is needed. Archive creation still writes ZIP files.
+external `7z` executable is needed. `packTo()` writes ZIP for ZIP/JAR targets and
+real 7z for `.7z` targets. RAR creation and updating are not supported by the
+binding and remain read-only.
 
 Only `net.sf.sevenzipjbinding:sevenzipjbinding` (the Java API) is a build/runtime
 dependency. Native platform JARs are not transitive dependencies.
@@ -46,7 +48,7 @@ Locator.file("backup.rar").unpackToTemporary("root/*.txt");
 Locator.file("backup.7z").asArchiveDirectory().walkFile();
 ```
 
-7z/RAR archives expose a **read-only, lazy NIO filesystem**. Mounting an archive
+7z/RAR archives expose a **lazy NIO filesystem**. Mounting an archive
 indexes names and basic attributes, including implicit parent directories, without
 extracting file contents. Listing, glob matching, size and timestamp queries use
 that metadata. Unsafe entry paths, links and conflicting names are rejected before
@@ -54,7 +56,7 @@ the view is published. ZIP/JAR continue to use the existing writable Java ZipFS.
 
 Reading an entry opens its own native archive session. Decompressed bytes pass
 through a bounded Java queue, not a temporary file or an entry-sized byte array.
-`newInputStream`, `bytes`, `text`, `Files.copy` and read-only seekable channels
+`newInputStream`, `bytes`, `text`, `Files.copy` and seekable read channels
 are supported. Explicit `bytes`/`text` calls still allocate the complete result,
 as they do for ordinary files. Native decompression dictionaries have their own
 memory requirements.
@@ -85,8 +87,15 @@ try (var filesystem = view.asJavaPath().getFileSystem()) {
 }
 ```
 
-Entry modification/deletion and moving entries out of the read-only view are not
-supported. Paths have no corresponding `java.io.File`. Before opening content,
+7z views are writable: `text(...)`, `writeFrom`, `newOutputStream`,
+`createDirectory`, `delete`, entry `copy`/`move`, and modification-time changes
+commit by rewriting the archive with JBinding's `updateItems()`. Unchanged
+entries are copied by the native engine without decompression or recompression.
+The rewrite is serialized per mount and replaces the source atomically; active
+readers are cancelled first. A failure leaves the original archive intact. RAR
+views remain read-only because RAR cannot be created or updated.
+
+Paths have no corresponding `java.io.File`. Before opening content,
 source size, modification time and file key are compared with the indexed
 snapshot. This detects ordinary changes, not content edits that preserve all those
 attributes. Open a new view after modifying the source archive.
@@ -118,10 +127,11 @@ distinct when the same archive is opened more than once. `asURI()` and
 `asJavaPath().toUri()` return these values, and an open filesystem can resolve
 them back to a path.
 
-`asURL()` works for ZIP/JAR but not 7z/RAR: Java has no `sevenzip` URL handler.
-`externalForm()` is unsupported for all archive entries because there is no
-corresponding `java.io.File`. Use `upper().asURI()` to obtain the archive file's
-own URI.
+`asURL()` works for both ZIP/JAR and 7z/RAR. The `sevenzip` scheme uses a local
+URL handler installed per URL object, not a global `URLStreamHandlerFactory`.
+`externalForm()` returns the URI form for all archive entries, because there is
+no corresponding `java.io.File`. Use `upper().asURI()` to obtain the archive
+file's own URI.
 
 ## Upward navigation
 
@@ -146,10 +156,11 @@ normalize `.`/`..` components.
 ## Compatibility and performance checks
 
 Shared ZIP/7z/RAR tests cover metadata, filtered walking, content reads, copied
-timestamps and unpack options. Additional tests cover read-only paths, seeking,
-independent readers, closing active readers, changed sources, deferred CRC
-failures, unsafe entries, cancellation and source-event lifetimes. ZIP/JAR
-copy/move and packing behavior remains on the existing provider.
+timestamps, unpack options, 7z creation, 7z entry writes and URL forms.
+Additional tests cover RAR read-only paths, seeking, independent readers,
+closing active readers, changed sources, deferred CRC failures, unsafe entries,
+cancellation and source-event lifetimes. ZIP/JAR copy/move and packing behavior
+remains on the existing provider.
 
 A development smoke comparison on Windows x64 / JDK 27 used 64 identical-content
 entries totaling 4 MiB in ZIP (Deflate) and solid 7z (level 1). After one warm-up,

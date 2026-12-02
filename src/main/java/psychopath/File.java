@@ -57,7 +57,7 @@ public class File extends Location<File> {
 
     /**
      * Cast to archive.
-     * 
+     *
      * @return
      */
     public Folder asArchive() {
@@ -134,7 +134,10 @@ public class File extends Location<File> {
      */
     @Override
     public Signal<Location> observeCopyingTo(Directory destination, Function<Option, Option> option) {
-        return observeCopyingTo(destination.directory(option.apply(new Option()).allocator).file(name()), option);
+        File target = path.getFileSystem() instanceof ArchiveFileSystem
+                ? destination.file(name())
+                : destination.directory(option.apply(new Option()).allocator).file(name());
+        return observeCopyingTo(target, option);
     }
 
     /**
@@ -278,7 +281,10 @@ public class File extends Location<File> {
      */
     @Override
     public Signal<Location> observeMovingTo(Directory destination, Function<Option, Option> option) {
-        return observeMovingTo(destination.directory(option.apply(new Option()).allocator).file(name()), option);
+        File target = path.getFileSystem() instanceof ArchiveFileSystem
+                ? destination.file(name())
+                : destination.directory(option.apply(new Option()).allocator).file(name());
+        return observeMovingTo(target, option);
     }
 
     /**
@@ -325,7 +331,7 @@ public class File extends Location<File> {
 
         return new Signal<>((observer, disposer) -> {
             try {
-                if (path.getFileSystem() instanceof ArchiveFileSystem) {
+                if (path.getFileSystem() instanceof ArchiveFileSystem fs && fs.isReadOnly()) {
                     throw new java.nio.file.ReadOnlyFileSystemException();
                 }
                 if (isPresent() && !disposer.isDisposed() && o.canReplace(path, destination.path)) {
@@ -426,7 +432,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the same directory that this {@link File} exists.
-     * 
+     *
      * @param patterns A list of glob patterns to accept file by its name.
      * @return An unpacked directory.
      */
@@ -436,7 +442,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the same directory that this {@link File} exists.
-     * 
+     *
      * @param option A list of options.
      * @return An unpacked directory.
      */
@@ -446,7 +452,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return A destination {@link Directory}.
@@ -457,7 +463,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param option A operation {@link Option}.
      * @return A destination {@link Directory}.
@@ -474,7 +480,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the same directory that this {@link File} exists.
-     * 
+     *
      * @param patterns A list of glob patterns to accept file by its name.
      * @return An unpacked directory.
      */
@@ -484,7 +490,7 @@ public class File extends Location<File> {
 
     /**
      * Unpack archive file to the same directory that this {@link File} exists.
-     * 
+     *
      * @param option A list of options.
      * @return An unpacked directory.
      */
@@ -498,7 +504,7 @@ public class File extends Location<File> {
      * formats retain the existing archive-directory copy route. The supplied options control
      * selection and destination behavior. The stream emits each operated source {@link File};
      * failures are signaled through the returned {@link Signal}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return A event stream which emits operated {@link File}s.
@@ -509,7 +515,7 @@ public class File extends Location<File> {
 
     /**
      * Build stream that unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param option A operation {@link Option}.
      * @return A event stream which emits operated {@link File}s.
@@ -523,7 +529,7 @@ public class File extends Location<File> {
 
     /**
      * Build stream that unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return A event stream which emits operated {@link File}s.
@@ -534,7 +540,7 @@ public class File extends Location<File> {
 
     /**
      * Build stream that unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return A event stream which emits operated {@link File}s.
@@ -545,7 +551,7 @@ public class File extends Location<File> {
 
     /**
      * Build stream that unpack archive file to the destination {@link Directory}.
-     * 
+     *
      * @param destination A destination {@link Directory}.
      * @param option A operation {@link Option}.
      * @return A event stream which emits operated {@link File}s.
@@ -556,7 +562,7 @@ public class File extends Location<File> {
 
     /**
      * Initialize the tracking model.
-     * 
+     *
      * @param option
      * @return
      */
@@ -707,7 +713,7 @@ public class File extends Location<File> {
 
     /**
      * Check the atomic writing option.
-     * 
+     *
      * @param options
      * @return
      */
@@ -808,7 +814,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param lines an object to iterate over the char sequences
      * @return the path
      * @throws IllegalArgumentException if {@code options} contains an invalid combination of
@@ -834,7 +840,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param lines an object to iterate over the char sequences
      * @return the path
      * @throws IllegalArgumentException if {@code options} contains an invalid combination of
@@ -860,7 +866,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param charset the charset to use for encoding
      * @param lines an object to iterate over the char sequences
      * @return the path
@@ -887,7 +893,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param charset the charset to use for encoding
      * @param lines an object to iterate over the char sequences
      * @return the path
@@ -930,7 +936,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param lines an object to iterate over the char sequences
      * @return the path
      * @throws IllegalArgumentException if {@code options} contains an invalid combination of
@@ -956,7 +962,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param lines an object to iterate over the char sequences
      * @return the path
      * @throws IllegalArgumentException if {@code options} contains an invalid combination of
@@ -982,7 +988,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param charset the charset to use for encoding
      * @param lines an object to iterate over the char sequences
      * @return the path
@@ -1009,7 +1015,7 @@ public class File extends Location<File> {
      * file is closed when all lines have been written (or an I/O error or other runtime exception
      * is thrown). If an I/O error occurs then it may do so after the file has been created or
      * truncated, or after some bytes have been written to the file.
-     * 
+     *
      * @param charset the charset to use for encoding
      * @param lines an object to iterate over the char sequences
      * @return the path
@@ -1023,7 +1029,7 @@ public class File extends Location<File> {
 
     /**
      * Replace text contents.
-     * 
+     *
      * @param replacer
      * @return
      */
@@ -1110,7 +1116,7 @@ public class File extends Location<File> {
 
     /**
      * Write your data to the passing buffered writer.
-     * 
+     *
      * @param writer
      * @return
      */
@@ -1127,7 +1133,7 @@ public class File extends Location<File> {
 
     /**
      * Write the specified data to this {@link File}.
-     * 
+     *
      * @param data
      * @return
      */
@@ -1144,7 +1150,7 @@ public class File extends Location<File> {
 
     /**
      * Write the specified data to this {@link File}.
-     * 
+     *
      * @param data
      * @return
      */
@@ -1169,7 +1175,7 @@ public class File extends Location<File> {
 
     /**
      * Detect archive file system.
-     * 
+     *
      * @param file A target archive file.
      * @return An archive.
      */

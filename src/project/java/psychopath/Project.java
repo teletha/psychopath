@@ -18,7 +18,7 @@ public class Project extends bee.api.Project {
         require(SourceVersion.latest(), SourceVersion.RELEASE_21);
 
         require("io.github.teletha", "sinobu");
-        require("net.sf.sevenzipjbinding", "sevenzipjbinding", "26.06-2.3");
+        require("net.sf.sevenzipjbinding", "sevenzipjbinding");
         require("io.github.teletha", "antibug").atTest();
         require("com.google.jimfs", "jimfs").atTest();
     }

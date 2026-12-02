@@ -39,7 +39,7 @@ public class Directory extends Location<Directory> {
     }
 
     /**
-     * 
+     *
      */
     Directory(Path path, boolean strip) {
         super(path);
@@ -74,7 +74,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#file(String)}
-     * 
+     *
      * @param path A file path.
      * @return A located {@link File}.
      */
@@ -84,7 +84,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#file(Path)}
-     * 
+     *
      * @param path A file path.
      * @return A located {@link File}.
      */
@@ -94,7 +94,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#file(Path)}
-     * 
+     *
      * @param path A file path.
      * @return A located {@link File}.
      */
@@ -104,7 +104,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#directory(String)}
-     * 
+     *
      * @param path A directory path.
      * @return A located {@link Directory}.
      */
@@ -114,7 +114,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#directory(Path)}
-     * 
+     *
      * @param path A directory path.
      * @return A located {@link Directory}.
      */
@@ -124,7 +124,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Shortcut for {@link Locator#directory(Path)}
-     * 
+     *
      * @param path A directory path.
      * @return A located {@link Directory}.
      */
@@ -134,7 +134,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Whether this {@link Directory} has some items or not.
-     * 
+     *
      * @return
      */
     public boolean isEmpty() {
@@ -163,7 +163,7 @@ public class Directory extends Location<Directory> {
 
     /**
      * Walk file tree and collect {@link File}s which are filtered by various conditions.
-     * 
+     *
      * @param type Scan type.
      * @param patterns Glob patterns.
      * @param filters Your condition.
@@ -173,7 +173,7 @@ public class Directory extends Location<Directory> {
     private <L extends Location> Signal<L> walk(Class<L> clazz, Directory out, int type, Function<Option, Option> option) {
         return new Signal<L>((observer, disposer) -> {
             try {
-                if (type == 1 && path.getFileSystem() instanceof ArchiveFileSystem) {
+                if (type == 1 && path.getFileSystem() instanceof ArchiveFileSystem fs && fs.isReadOnly()) {
                     throw new java.nio.file.ReadOnlyFileSystemException();
                 }
                 Option o = option.apply(new Option());

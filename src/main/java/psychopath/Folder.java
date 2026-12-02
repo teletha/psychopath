@@ -32,14 +32,14 @@ public final class Folder implements PathOperatable {
     private final List<Operation> operations = new ArrayList();
 
     /**
-     * 
+     *
      */
     Folder() {
     }
 
     /**
      * Add entry by path expression.
-     * 
+     *
      * @param entry A path to entry.
      * @return Chainable API.
      */
@@ -49,7 +49,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entry by path expression.
-     * 
+     *
      * @param entry A path to entry.
      * @return Chainable API.
      */
@@ -62,7 +62,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entry by {@link Path}.
-     * 
+     *
      * @param entry A path to entry.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return Chainable API.
@@ -73,7 +73,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entry by {@link Path}.
-     * 
+     *
      * @param entry A path to entry.
      * @return Chainable API.
      */
@@ -86,7 +86,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Merge entries from other {@link Folder}.
-     * 
+     *
      * @param entries A entries to merge.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return Chainable API.
@@ -97,7 +97,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Merge entries from other {@link Folder}.
-     * 
+     *
      * @param entries A entries to merge.
      * @return Chainable API.
      */
@@ -112,7 +112,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entries by {@link Location}.
-     * 
+     *
      * @param entry A location to entry.
      * @param patterns A list of glob patterns to accept file by its name.
      * @return Chainable API.
@@ -123,7 +123,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entries by {@link Location}.
-     * 
+     *
      * @param entry A location to entry.
      * @return Chainable API.
      */
@@ -133,7 +133,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entries.
-     * 
+     *
      * @param entries
      * @param patterns A list of glob patterns to accept file by its name.
      */
@@ -143,7 +143,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add entries.
-     * 
+     *
      * @param entries
      */
     public Folder add(Signal<? extends Location> entries, Function<Option, Option> option) {
@@ -155,7 +155,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add pattern matching path.
-     * 
+     *
      * @param base A base path.
      * @param patterns "glob" include/exclude patterns.
      */
@@ -165,7 +165,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Add pattern matching path.
-     * 
+     *
      * @param base A base path.
      * @param option A option.
      */
@@ -209,6 +209,37 @@ public final class Folder implements PathOperatable {
      */
     @Override
     public Signal<Location> observePackingTo(File archive, Function<Option, Option> option) {
+        if (archive.extension().equalsIgnoreCase("7z")) {
+            return new Signal<>((observer, disposer) -> {
+                try {
+                    java.util.List<ArchiveWriter.Item> items = new java.util.ArrayList<>();
+                    for (Operation operation : operations) {
+                        Function<Option, Option> combined = operation.option.andThen(option);
+                        Option o = combined.apply(new Option());
+                        Directory base = !operation.location.isRoot() && o.strip == 0
+                                ? operation.location.parent() : operation.location.asDirectory();
+                        operation.location.walkFile(combined).to(file -> {
+                            if (disposer.isDisposed()) return;
+                            try {
+                                String relative = base.relativize(file).toString().replace('\\', '/');
+                                String path = o.allocator.file(relative).path();
+                                items.add(ArchiveWriter.file(path, file.size(), java.nio.file.attribute.FileTime.from(file.lastModifiedTime()), file::newInputStream));
+                                observer.accept(file);
+                            } catch (java.io.IOException e) {
+                                throw kiss.I.quiet(e);
+                            }
+                        });
+                    }
+                    if (!disposer.isDisposed()) {
+                        ArchiveWriter.write(archive.asJavaPath().toAbsolutePath(), items);
+                        observer.complete();
+                    }
+                } catch (Throwable e) {
+                    observer.error(e);
+                }
+                return disposer;
+            });
+        }
         return new Signal<>((observer, disposer) -> {
             // see https://commons.apache.org/proper/commons-compress/zip.html
             //
@@ -289,7 +320,7 @@ public final class Folder implements PathOperatable {
 
     /**
      * Build {@link ZipEntry} for each resources.
-     * 
+     *
      * @param out
      * @param directory
      * @param file
@@ -338,7 +369,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * Delete resources.
-         * 
+         *
          * @param option
          */
         public Signal<Location> observeDeleting(Function<Option, Option> option) {
@@ -347,7 +378,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * Move reosources to the specified {@link Directory}.
-         * 
+         *
          * @param destination
          * @param option
          */
@@ -357,7 +388,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * Copy reosources to the specified {@link Directory}.
-         * 
+         *
          * @param destination
          * @param option
          */
@@ -367,7 +398,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * Pack reosources to the specified {@link File}.
-         * 
+         *
          * @param relative
          * @param option
          */
@@ -386,7 +417,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * List up all resources.
-         * 
+         *
          * @param option
          * @return
          */
@@ -396,7 +427,7 @@ public final class Folder implements PathOperatable {
 
         /**
          * List up all resources.
-         * 
+         *
          * @param option
          * @return
          */
