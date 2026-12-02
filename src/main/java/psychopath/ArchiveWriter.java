@@ -30,33 +30,70 @@ import net.sf.sevenzipjbinding.SevenZipException;
 import net.sf.sevenzipjbinding.impl.OutItemFactory;
 import net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream;
 
-/** Creates archive files with the SevenZipJBinding native engine. */
+/**
+ * Creates archives with the SevenZipJBinding native engine. Output is built in
+ * temporary staging files and then published by replacement move, preferring
+ * an atomic move where the filesystem supports it.
+ */
 final class ArchiveWriter {
 
-    /** Supplies the content of one entry. */
+    /** Opens the content stream for one regular-file entry. */
     @FunctionalInterface
     interface Source {
         InputStream open() throws IOException;
     }
 
-    /** One entry to write into an archive. */
+    /**
+     * One entry to write into an archive.
+     *
+     * @param path normalized archive-relative path
+     * @param directory whether the item is a directory
+     * @param size declared uncompressed size
+     * @param modified optional modification time
+     * @param data content source for files; {@code null} for directories
+     */
     record Item(String path, boolean directory, long size, FileTime modified, Source data) {
     }
 
+    /** Prevents construction of this utility class. */
     private ArchiveWriter() {
     }
 
-    /** Creates a regular-file entry. */
+    /**
+     * Creates a regular-file entry, normalizing and validating its path.
+     *
+     * @param path archive-relative path
+     * @param size expected content size
+     * @param modified optional modification time
+     * @param data content source
+     * @return normalized file item
+     * @throws IOException if the path is unsafe
+     */
     static Item file(String path, long size, FileTime modified, Source data) throws IOException {
         return new Item(normalize(path), false, Math.max(0, size), modified, data);
     }
 
-    /** Creates a directory entry. */
+    /**
+     * Creates a directory entry.
+     *
+     * @param path archive-relative path
+     * @param modified optional modification time
+     * @return normalized directory item
+     * @throws IOException if the path is unsafe
+     */
     static Item directory(String path, FileTime modified) throws IOException {
         return new Item(normalize(path), true, 0, modified, null);
     }
 
-    /** Writes the supplied entries to a 7z archive, replacing any existing target. */
+    /**
+     * Writes entries in the format inferred from the target suffix, replacing
+     * any existing target only after successful staging. TAR compound suffixes
+     * produce TAR, optionally compressed; other targets produce 7z.
+     *
+     * @param target output archive path
+     * @param items entries to write; duplicate normalized names are rejected
+     * @throws IOException if writing or publication fails
+     */
     static void write(Path target, List<Item> items) throws IOException {
         Set<String> names = new HashSet<>();
         for (Item item : items) {
@@ -96,6 +133,7 @@ final class ArchiveWriter {
         }
     }
 
+    /** Publishes a completed staging file, falling back when atomic moves are unsupported. */
     static void replace(Path staging, Path target) throws IOException {
         try {
             Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

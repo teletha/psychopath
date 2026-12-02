@@ -396,11 +396,13 @@ public interface PathOperatable {
     }
 
     /**
-     * Build stream that pack resources to the destination {@link File}.
-     * 
-     * @param destination A destination {@link File}.
-     * @param option A operation {@link Option}.
-     * @return A event stream which emits operated {@link File}s.
+     * Builds a stream that packs the selected resources into the destination archive.
+     * The archive format is selected from the destination name; compound TAR suffixes
+     * such as {@code .tar.gz} select a TAR container and its compression codec.
+     *
+     * @param destination destination archive file to create or replace
+     * @param option options controlling resource selection and archive entry paths
+     * @return a stream emitting each source location operated on during packing
      */
     Signal<Location> observePackingTo(File destination, Function<Option, Option> option);
 

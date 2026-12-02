@@ -30,7 +30,10 @@ import java.util.UUID;
 
 /**
  * Lazily mounted archive metadata filesystem. Compressed TAR archives have a
- * temporary seekable backing file; other formats use the original file.
+ * temporary seekable backing TAR, removed on close (and best-effort reclaimed
+ * if an abandoned mount is collected); other formats use the original file.
+ * Writable archives are published by their writer through staging files and
+ * replacement moves.
  * Source checks detect ordinary changes, not edits that
  * preserve size, modification time, and file key. Tracked streams are closed on
  * filesystem close.
@@ -60,6 +63,13 @@ final class ArchiveFileSystem extends FileSystem {
 
     private final String id = UUID.randomUUID().toString();
 
+    /**
+     * Creates and registers a mount from an already validated metadata index.
+     *
+     * @param source original archive path
+     * @param tarball TAR codec, or {@code null} for a 7z-family archive
+     * @param index indexed source snapshot and optional staged TAR
+     */
     ArchiveFileSystem(Path source, Tarball tarball, Archiver7.Index index) {
         this.source = source;
         this.tarball = tarball;
@@ -73,6 +83,7 @@ final class ArchiveFileSystem extends FileSystem {
         provider.register(this);
     }
 
+    /** Returns the seekable archive content used for indexing and extraction. */
     Path content() {
         return staging == null ? source : staging.path;
     }
@@ -81,6 +92,7 @@ final class ArchiveFileSystem extends FileSystem {
     private static final class StagedTar implements Runnable {
         private volatile Path path;
 
+        /** Registers a temporary backing TAR for cleaner fallback cleanup. */
         StagedTar(Path path) {
             this.path = path;
         }
@@ -101,6 +113,18 @@ final class ArchiveFileSystem extends FileSystem {
      */
     record Entry(String path, int index, boolean directory, long size, FileTime modified, FileTime accessed, FileTime created)
             implements BasicFileAttributes {
+        /**
+         * @param path canonical archive path with a leading slash
+         * @param index native archive item index, or {@code -1} for implicit/root entries
+         * @param directory whether this entry is a directory
+         * @param size uncompressed content size
+         * @param modified last-modified time
+         * @param accessed last-access time
+         * @param created creation time
+         */
+        Entry {
+        }
+
         @Override
         public boolean isRegularFile() {
             return !directory;
@@ -185,11 +209,16 @@ final class ArchiveFileSystem extends FileSystem {
         return tracked;
     }
 
+    /** Returns the unique identifier used to associate paths with this mount. */
     String id() {
         return id;
     }
 
-    /** Closes active content readers without closing this filesystem. */
+    /**
+     * Closes active content readers without closing this filesystem.
+     *
+     * @throws IOException if a reader fails to close
+     */
     void cancelReaders() throws IOException {
         List<InputStream> active;
         synchronized (streams) {
@@ -207,7 +236,16 @@ final class ArchiveFileSystem extends FileSystem {
         if (failure != null) throw failure;
     }
 
-    /** Re-indexes this mount after the source archive has been rewritten. */
+    /**
+     * Re-indexes this mount after the source archive has been rewritten and
+     * removes the prior staged TAR after swapping in the new snapshot.
+     *
+     * <p>If re-indexing fails, the current metadata and staged TAR remain in
+     * place. If deleting the old staging file fails after the swap, the new
+     * snapshot is already active even though this method throws.</p>
+     *
+     * @throws IOException if re-indexing or old staging cleanup fails
+     */
     void refresh() throws IOException {
         Archiver7.Index fresh = Archiver7.index(source, tarball);
         Path previous = null;

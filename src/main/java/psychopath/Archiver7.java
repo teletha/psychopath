@@ -45,7 +45,11 @@ import net.sf.sevenzipjbinding.SevenZipException;
 
 /**
  * SevenZip archive indexing, lazy entry streaming, and guarded extraction.
- * Streaming uses a bounded queue and reports worker failures when read reaches EOF.
+ * Reads support 7z/RAR and TAR with recognized compound compression suffixes;
+ * standalone compression files are not archives. Compressed TAR is decompressed
+ * to a temporary seekable backing file whose lifecycle belongs to its mounted
+ * filesystem. Streaming uses a bounded queue and reports worker failures when
+ * read reaches EOF.
  */
 class Archiver7 {
     private static final int CHUNK = 32 * 1024;
@@ -70,10 +74,26 @@ class Archiver7 {
         }
     }
 
-    /** The validated metadata and optional temporary backing TAR for one source snapshot. */
+    /**
+     * Validated metadata and optional temporary backing TAR for one source snapshot.
+     *
+     * @param attributes source attributes captured during indexing
+     * @param entries immutable canonical-path entry index
+     * @param stagedTar temporary decompressed TAR, or {@code null} when not needed
+     */
     record Index(BasicFileAttributes attributes, Map<String, ArchiveFileSystem.Entry> entries, Path stagedTar) {
     }
 
+    /**
+     * Reads and validates archive metadata without extracting entry contents.
+     * A compressed TAR is staged as a seekable plain TAR; on failure that
+     * temporary file is removed.
+     *
+     * @param path source archive
+     * @param tarball TAR codec, or {@code null} for 7z/RAR auto-detection
+     * @return immutable metadata snapshot and optional staging path
+     * @throws IOException if the source, entries, or snapshot are invalid
+     */
     static Index index(Path path, Tarball tarball) throws IOException {
         Path stagedTar = null;
         try {
@@ -154,7 +174,14 @@ class Archiver7 {
         return value instanceof Date ? FileTime.from(((Date) value).toInstant()) : fallback;
     }
 
-    /** Opens a bounded, lazy extraction stream for one indexed file. */
+    /**
+     * Opens a bounded, lazy extraction stream for one indexed regular file.
+     *
+     * @param fs mounted archive
+     * @param entry indexed file entry
+     * @return stream whose worker failures are surfaced on read
+     * @throws IOException if the source changed or entry has no data
+     */
     static InputStream openStream(ArchiveFileSystem fs, ArchiveFileSystem.Entry entry) throws IOException {
         fs.checkSource();
         if (entry.index() < 0 || entry.directory()) throw new IOException("Archive entry has no data: " + entry.path());
@@ -559,12 +586,14 @@ class Archiver7 {
     private record Plan(ArchiveFileSystem.Entry entry, Path target, File source) {
     }
 
+    /** Removes the requested number of leading path components, clamped at zero. */
     private static Path strip(Path relative, int strip) {
         int remove = Math.max(0, strip);
         if (relative.getNameCount() <= remove) return Path.of("");
         return relative.subpath(remove, relative.getNameCount());
     }
 
+    /** Ensures a destination's parent remains beneath the root and has safe directory ancestors. */
     private static void checkSafeParents(Path root, Path target) throws IOException {
         Path normalizedTarget = target.toAbsolutePath().normalize();
         Path parent = normalizedTarget.getParent();
@@ -573,6 +602,7 @@ class Archiver7 {
         checkDirectoryChain(parent);
     }
 
+    /** Rejects symlinks, reparse points, and non-directory components in a destination chain. */
     private static void checkDirectoryChain(Path directory) throws IOException {
         Path absolute = directory.toAbsolutePath().normalize();
         Path cursor = absolute.getRoot();
@@ -593,7 +623,14 @@ class Archiver7 {
         }
     }
 
-    /** Validates an archive entry name and resolves it beneath the supplied root. */
+    /**
+     * Validates an archive entry name and resolves it beneath the supplied root.
+     *
+     * @param root extraction root
+     * @param name untrusted archive entry path
+     * @return normalized resolved path
+     * @throws IOException if the name is empty, unsafe, or escapes the root
+     */
     static Path safePath(Path root, String name) throws IOException {
         if (name == null || name.isEmpty()) throw new IOException("Empty archive entry path");
         String normalized = name.replace('\\', '/');
@@ -613,6 +650,7 @@ class Archiver7 {
         return resolved;
     }
 
+    /** Rejects symbolic links, hard links, reparse points, and special file types. */
     private static void rejectSpecial(IInArchive archive, int index) throws IOException {
         for (PropID property : new PropID[] {PropID.SYM_LINK, PropID.HARD_LINK, PropID.NT_REPARSE, PropID.POSIX_ATTRIB,
                 PropID.ATTRIBUTES}) {
@@ -632,6 +670,7 @@ class Archiver7 {
         }
     }
 
+    /** Returns whether a native property value represents a nonempty flag or target. */
     private static boolean present(Object value) {
         return !(value == null || Boolean.FALSE.equals(value) || value instanceof Number && ((Number) value)
                 .longValue() == 0 || value instanceof String && ((String) value)

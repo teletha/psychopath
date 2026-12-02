@@ -28,7 +28,11 @@ import net.sf.sevenzipjbinding.SevenZip;
 import net.sf.sevenzipjbinding.SevenZipException;
 import net.sf.sevenzipjbinding.impl.OutItemFactory;
 
-/** Compression codecs accepted around a TAR stream. */
+/**
+ * Describes supported TAR stream codecs. Compound TAR suffixes identify both the
+ * TAR container and its outer compression codec; standalone compression files
+ * (for example {@code .gz} or {@code .xz}) are not classified as archives.
+ */
 enum Tarball {
     TAR(null, true),
     GZIP(ArchiveFormat.GZIP, true),
@@ -36,16 +40,24 @@ enum Tarball {
     XZ(ArchiveFormat.XZ, true),
     LZMA(ArchiveFormat.LZMA, false),
     Z(ArchiveFormat.Z, false),
+    /** Reserved sentinel; current suffix detection returns only explicit codecs. */
     AUTO(null, false);
 
     private final ArchiveFormat format;
     private final boolean writable;
 
+    /** Creates a codec descriptor. */
     Tarball(ArchiveFormat format, boolean writable) {
         this.format = format;
         this.writable = writable;
     }
 
+    /**
+     * Infers the TAR codec from a recognized compound filename suffix.
+     *
+     * @param source candidate archive path
+     * @return matching codec, or {@code null} when the filename is unsupported
+     */
     static Tarball of(Path source) {
         Path fileName = source.getFileName();
         if (fileName == null) return null;
@@ -59,14 +71,24 @@ enum Tarball {
         return null;
     }
 
+    /** Whether this codec adds a compression layer around TAR. */
     boolean compressed() {
         return this != TAR;
     }
 
+    /** Whether this codec can currently be used to create an archive. */
     boolean writable() {
         return writable;
     }
 
+    /**
+     * Decompresses this codec's input to a temporary seekable TAR file.
+     * The caller owns the returned file and must delete it when finished.
+     *
+     * @param source compressed archive
+     * @return temporary plain TAR file
+     * @throws IOException if decompression fails
+     */
     Path decompress(Path source) throws IOException {
         Path output = Files.createTempFile("psychopath-tar-", ".tar");
         IOException failure = null;
@@ -109,6 +131,13 @@ enum Tarball {
         throw failure;
     }
 
+    /**
+     * Compresses a plain TAR stream into the supplied output file.
+     *
+     * @param tar plain TAR input
+     * @param output destination, which is truncated
+     * @throws IOException if this codec is not writable or compression fails
+     */
     void compress(Path tar, Path output) throws IOException {
         if (format == null || this == TAR) throw new IOException("No writable compressor for " + this);
         long size = Files.size(tar);

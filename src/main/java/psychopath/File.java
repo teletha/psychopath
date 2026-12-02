@@ -49,16 +49,18 @@ public class File extends Location<File> {
     private static final long serialVersionUID = -4975215112975879767L;
 
     /**
-     * @param path
+     * Creates a file location backed by the supplied NIO path.
+     *
+     * @param path filesystem path represented by this location
      */
     File(Path path) {
         super(Objects.requireNonNull(path));
     }
 
     /**
-     * Cast to archive.
+     * Creates a folder view of this archive's contents.
      *
-     * @return
+     * @return a folder containing the archive entries
      */
     public Folder asArchive() {
         return Locator.folder().add(asArchiveDirectory());
@@ -68,9 +70,12 @@ public class File extends Location<File> {
      * Open this file as an archive directory. ZIP archives use the installed ZIP file-system
      * provider. 7z, RAR and TAR use the native archive provider. Compressed TAR needs
      * a temporary TAR backing file; individual entries are not unpacked when opening a view.
+     * The backing file is removed when the mounted filesystem is closed. Standalone
+     * compressed files such as {@code report.gz} are not treated as archives.
      *
      * @return the archive root directory
-     * @throws java.io.UncheckedIOException if opening the archive fails
+     * @throws java.io.UncheckedIOException if opening or indexing the archive fails
+     * @throws java.nio.file.FileSystemNotFoundException if no installed provider accepts the file
      */
     public Directory asArchiveDirectory() {
         Path root = detectFileSystetm(this);
@@ -393,7 +398,15 @@ public class File extends Location<File> {
     }
 
     /**
-     * {@inheritDoc}
+     * Packs this file into an archive. ZIP/JAR use the installed ZIP provider;
+     * 7z and supported TAR formats use the native archive writer. TAR compression
+     * is selected from compound suffixes such as {@code .tar.gz}; standalone
+     * compressor suffixes do not trigger transparent compression. This method
+     * delegates selection and emission behavior to the corresponding folder operation.
+     *
+     * @param destination the archive file to create or replace
+     * @param option options controlling selection and archive entry paths
+     * @return a signal emitting the locations operated on while packing
      */
     @Override
     public Signal<Location> observePackingTo(File destination, Function<Option, Option> option) {

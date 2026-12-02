@@ -32,58 +32,82 @@ import net.sf.sevenzipjbinding.impl.OutItemFactory;
 import net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream;
 import java.io.RandomAccessFile;
 
-/** Updates 7z entries with the SevenZipJBinding update API without repacking untouched data. */
+/**
+ * Updates archive entries with the SevenZipJBinding update API without
+ * repacking untouched data. Compressed TAR updates use a plain-TAR staging
+ * archive followed by recompression and staged publication.
+ */
 final class ArchiveUpdater {
 
-    /** Supplies replacement content. */
+    /** Opens content for an added or replacement file. */
     @FunctionalInterface
     interface Source {
         InputStream open() throws IOException;
     }
 
-    /** Kind of change applied to one output item. */
+    /** Kind of change applied to one output item in the requested output order. */
     enum Kind {
         KEEP, ADD_FILE, ADD_DIRECTORY, REPLACE_FILE, REPLACE_DIRECTORY, REPLACE_PROPERTIES
     }
 
-    /** One output item in the updated archive. */
+    /**
+     * One output item in the updated archive.
+     *
+     * @param kind operation to apply
+     * @param oldIndex source item index for retained or modified entries
+     * @param path output path for additions or path changes
+     * @param size declared size of added or replacement file data
+     * @param modified optional replacement modification time
+     * @param data content source for file additions/replacements
+     */
     record Operation(Kind kind, int oldIndex, String path, long size, FileTime modified, Source data) {
     }
 
+    /** Prevents construction of this utility class. */
     private ArchiveUpdater() {
     }
 
-    /** Keeps an existing item unchanged. */
+    /** Plans retention of an existing item, including its data and properties. */
     static Operation keep(int oldIndex) {
         return new Operation(Kind.KEEP, oldIndex, null, 0, null, null);
     }
 
-    /** Adds a new file. */
+    /** Plans a new file with supplied data and metadata. */
     static Operation addFile(String path, long size, FileTime modified, Source data) {
         return new Operation(Kind.ADD_FILE, -1, path, size, modified, data);
     }
 
-    /** Adds a new directory. */
+    /** Plans a new empty directory. */
     static Operation addDirectory(String path, FileTime modified) {
         return new Operation(Kind.ADD_DIRECTORY, -1, path, 0, modified, null);
     }
 
-    /** Replaces an existing file's data and properties. */
+    /** Plans replacement of an existing file's data and supplied properties. */
     static Operation replaceFile(int oldIndex, String path, long size, FileTime modified, Source data) {
         return new Operation(Kind.REPLACE_FILE, oldIndex, path, size, modified, data);
     }
 
-    /** Changes an existing directory's properties. */
+    /** Plans replacement of an existing directory's properties. */
     static Operation replaceDirectory(int oldIndex, String path, FileTime modified) {
         return new Operation(Kind.REPLACE_DIRECTORY, oldIndex, path, 0, modified, null);
     }
 
-    /** Changes properties without replacing the entry's data. */
+    /** Plans a metadata/path change while retaining the existing entry data. */
     static Operation replaceProperties(int oldIndex, String path, FileTime modified) {
         return new Operation(Kind.REPLACE_PROPERTIES, oldIndex, path, 0, modified, null);
     }
 
-    /** Rewrites an archive from the supplied output-item plan. The caller owns {@code content}. */
+    /**
+     * Rewrites an archive from the supplied output-item plan and publishes it
+     * through a sibling staging file. For compressed TAR, {@code content} is
+     * the plain TAR used as the update input; it remains owned by the caller.
+     *
+     * @param source archive to replace
+     * @param content seekable source content (plain TAR for TAR codecs)
+     * @param tarball TAR codec, or {@code null} for 7z
+     * @param operations ordered output-item plan
+     * @throws IOException if update, compression, or publication fails
+     */
     static void update(Path source, Path content, Tarball tarball, List<Operation> operations) throws IOException {
         SevenZipRuntime.initialize();
         Path parent = source.toAbsolutePath().getParent();
