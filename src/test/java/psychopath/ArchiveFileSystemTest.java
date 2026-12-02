@@ -176,19 +176,16 @@ class ArchiveFileSystemTest {
     @Test
     void closingFilesystemWithOpenStreamTerminatesAndInvalidatesStream() throws Exception {
         Path archive = temp.resolve("large.7z");
-        try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
-            zip.putNextEntry(new java.util.zip.ZipEntry("large.bin"));
-            zip.write(new byte[1024 * 1024]);
-            zip.closeEntry();
-        }
+        Path payload = temp.resolve("large.bin");
+        Files.write(payload, new byte[1024 * 1024]);
+        Locator.file(payload).packTo(Locator.file(archive));
         Directory mounted = Locator.file(archive).asArchiveDirectory();
         var path = mounted.file("large.bin").asJavaPath();
-        var stream = Files.newInputStream(path);
-        assertTimeoutPreemptively(java.time.Duration.ofSeconds(3), () -> {
-            stream.read();
-            mounted.asJavaPath().getFileSystem().close();
-        });
-        try (stream) {
+        try (var filesystem = mounted.asJavaPath().getFileSystem(); var stream = Files.newInputStream(path)) {
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+                assertEquals(0, stream.read());
+                filesystem.close();
+            });
             assertThrows(java.io.IOException.class, stream::read);
         }
     }

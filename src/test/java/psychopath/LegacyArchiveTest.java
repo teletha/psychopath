@@ -12,8 +12,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
@@ -62,15 +65,60 @@ class LegacyArchiveTest {
             assertTrue(entry.isPresent(), extension);
             assertArrayEquals(CONTENT, entry.bytes(), extension);
             assertTrue(mounted.asJavaPath().getFileSystem().isReadOnly(), extension);
+            try (SeekableByteChannel channel = Files.newByteChannel(entry.asJavaPath(), StandardOpenOption.READ)) {
+                channel.position(CONTENT.length - 1);
+                ByteBuffer lastByte = ByteBuffer.allocate(1);
+                assertEquals(1, channel.read(lastByte), extension);
+                assertEquals(CONTENT[CONTENT.length - 1], lastByte.array()[0], extension);
+                assertEquals(-1, channel.read(ByteBuffer.allocate(1)), extension);
+            }
+            assertThrows(java.nio.file.ReadOnlyFileSystemException.class,
+                    () -> Files.delete(entry.asJavaPath()), extension);
             assertThrows(java.nio.file.ReadOnlyFileSystemException.class,
                     () -> mounted.file("new.txt").text("no"), extension);
 
+            Directory absentOutput = Locator.directory(temp.resolve(extension + "-absent"));
+            assertTrue(archive.observeUnpackingTo(absentOutput, "**/no-such-entry-*").toList().isEmpty(), extension);
+            assertTrue(absentOutput.walkFile().toList().isEmpty(), extension);
             Directory output = Locator.directory(temp.resolve(extension + "-out"));
             archive.unpackTo(output);
             assertArrayEquals(CONTENT, output.file(name).bytes(), extension);
         } finally {
             mounted.asJavaPath().getFileSystem().close();
         }
+    }
+
+    @Test
+    void wrongSuffixAndTruncatedCabAreRejectedAndValidArchiveCanBeReopened() throws Exception {
+        Path wrongSuffixPath = temp.resolve("archive.lzh");
+        Files.write(wrongSuffixPath, cab());
+        assertThrows(IOException.class, () -> Locator.file(wrongSuffixPath).asArchiveDirectory());
+
+        Path path = temp.resolve("archive.cab");
+        byte[] validFixture = cab();
+        Files.write(path, Arrays.copyOf(validFixture, 24));
+        File archive = Locator.file(path);
+        assertThrows(IOException.class, archive::asArchiveDirectory);
+
+        Files.write(path, validFixture);
+        Directory mounted = archive.asArchiveDirectory();
+        try {
+            assertArrayEquals(CONTENT, mounted.file(NAME).bytes());
+        } finally {
+            mounted.asJavaPath().getFileSystem().close();
+        }
+    }
+
+    @Test
+    void cpioHardLinkEntryIsRejectedWithoutExposingLinkedFile() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        cpioEntry(out, "file.txt".getBytes(StandardCharsets.US_ASCII), CONTENT, 0100644, 2);
+        cpioEntry(out, "TRAILER!!!".getBytes(StandardCharsets.US_ASCII), new byte[0], 0);
+        Path path = temp.resolve("hardlink.cpio");
+        Files.write(path, out.toByteArray());
+
+        IOException failure = assertThrows(IOException.class, () -> Locator.file(path).asArchiveDirectory());
+        assertTrue(failure.getMessage().contains("Hard-linked CPIO"), failure::getMessage);
     }
 
     private static byte[] cpio() throws IOException {
@@ -81,9 +129,15 @@ class LegacyArchiveTest {
     }
 
     private static void cpioEntry(ByteArrayOutputStream out, byte[] name, byte[] data, int mode) throws IOException {
+        cpioEntry(out, name, data, mode, 1);
+    }
+
+    private static void cpioEntry(ByteArrayOutputStream out, byte[] name, byte[] data, int mode, int linkCount)
+            throws IOException {
         byte[] nulName = Arrays.copyOf(name, name.length + 1);
         out.write("070701".getBytes(StandardCharsets.US_ASCII));
-        String[] fields = {"00000001", String.format("%08X", mode), "00000000", "00000000", "00000001",
+        String[] fields = {"00000001", String.format("%08X", mode), "00000000", "00000000",
+                String.format("%08X", linkCount),
                 "00000000", String.format("%08X", data.length), "00000000", "00000000", "00000000",
                 "00000000", String.format("%08X", nulName.length), "00000000"};
         for (String field : fields) out.write(field.getBytes(StandardCharsets.US_ASCII));
