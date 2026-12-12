@@ -50,13 +50,14 @@ public class Progress {
      * @return
      */
     Progress update(Location file) {
-        if (size != -1) {
-            completedFiles++;
-            completedSize += size;
-        }
-
         location = file;
-        size = location.size();
+        long current = Math.max(0, location.size());
+
+        // Count the file being reported as processed: the final event then reaches totalFiles and
+        // totalSize instead of stopping one file short of completion.
+        completedFiles++;
+        completedSize += current;
+        size = current;
 
         return this;
     }

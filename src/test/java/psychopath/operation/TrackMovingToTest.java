@@ -34,14 +34,14 @@ class TrackMovingToTest extends LocationTestHelper {
             assert progress.totalFiles == 1;
             assert progress.totalSize == size;
 
-            assert progress.completedFiles() == 0;
-            assert progress.completedSize() == 0;
+            assert progress.completedFiles() == 1;
+            assert progress.completedSize() == size;
 
-            assert progress.remainingFiles() == 1;
-            assert progress.remainingSize() == size;
+            assert progress.remainingFiles() == 0;
+            assert progress.remainingSize() == 0;
 
-            assert progress.rateByFiles() == 0;
-            assert progress.rateBySize() == 0;
+            assert progress.rateByFiles() == 100;
+            assert progress.rateBySize() == 100;
         });
 
         assert moved.isPresent();
@@ -55,7 +55,7 @@ class TrackMovingToTest extends LocationTestHelper {
             root.file("file2", "b");
             root.file("file3", "c");
         });
-        int[] count = {0};
+        int[] count = {1};
         long size = dir.file("file1").size();
 
         Directory dest = locateDirectory("destination");
@@ -69,8 +69,8 @@ class TrackMovingToTest extends LocationTestHelper {
             assert progress.completedSize() == count[0] * size;
             assert progress.remainingFiles() == 3 - count[0];
             assert progress.remainingSize() == (3 - count[0]) * size;
-            assert progress.rateByFiles() == count[0] * 33;
-            assert progress.rateBySize() == count[0] * 33;
+            assert progress.rateByFiles() == count[0] * 100 / 3;
+            assert progress.rateBySize() == count[0] * 100 / 3;
 
             count[0]++;
         });
@@ -83,7 +83,7 @@ class TrackMovingToTest extends LocationTestHelper {
             root.file("file2", "b");
             root.file("file3", "c");
         });
-        int[] count = {0};
+        int[] count = {1};
         long size = dir.file("file1").size();
 
         Folder folder = Locator.folder().add(dir);
@@ -99,8 +99,8 @@ class TrackMovingToTest extends LocationTestHelper {
             assert progress.completedSize() == count[0] * size;
             assert progress.remainingFiles() == 3 - count[0];
             assert progress.remainingSize() == (3 - count[0]) * size;
-            assert progress.rateByFiles() == count[0] * 33;
-            assert progress.rateBySize() == count[0] * 33;
+            assert progress.rateByFiles() == count[0] * 100 / 3;
+            assert progress.rateBySize() == count[0] * 100 / 3;
 
             count[0]++;
         });
