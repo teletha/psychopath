@@ -374,6 +374,22 @@ class TransferTest extends LocationTestHelper {
         assert out.walkFile().toCollection(new ArrayList<File>()).size() < 20;
     }
 
+    /** A caller which is not part of the transfer, like a cancelled task, must be able to stop it. */
+    @Test
+    void aConditionOutsideTheTransferStopsIt() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 10; index++) {
+                $.file("file" + index, "x".repeat(512 * 1024));
+            }
+        });
+        Directory out = locateDirectory("Out");
+
+        marks(Transfer.of(in).to(out).parallel(1).adaptive(false).stopWhen(() -> bytes(out) > 1024 * 1024));
+
+        assert bytes(out) < bytes(in) : "the condition should have stopped it early";
+        assert bytes(out) > 1024 * 1024;
+    }
+
     @Test
     void aTransferOfNothingIsANoop() {
         Directory in = locateDirectory("In");

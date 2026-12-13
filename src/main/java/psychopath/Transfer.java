@@ -191,6 +191,9 @@ public final class Transfer {
 
     private final AtomicBoolean cancelled = new AtomicBoolean();
 
+    /** A caller's reason to stop, checked between files and chunks. */
+    private BooleanSupplier stopWhen = () -> false;
+
     /** Bytes which have landed so far, used to judge whether more workers help. */
     private final AtomicLong arrived = new AtomicLong();
 
@@ -341,6 +344,19 @@ public final class Transfer {
     }
 
     /**
+     * Stops the transfer as soon as the given condition turns true, which is how a task cancelled in
+     * the user interface stops a running transfer without waiting for the next file.
+     *
+     * @param stopped A condition to check between chunks.
+     * @return
+     */
+    public Transfer stopWhen(BooleanSupplier stopped) {
+        this.stopWhen = stopped == null ? () -> false : stopped;
+
+        return this;
+    }
+
+    /**
      * Requests a stop at the next chunk boundary. Files which are already written stay written, and
      * the ones never started are simply absent from the report.
      *
@@ -427,7 +443,10 @@ public final class Transfer {
      * @param stopped A condition which aborts the transfer.
      * @return A {@link TransferReport}.
      */
-    private synchronized TransferReport execute(Publisher publisher, BooleanSupplier stopped) {
+    private synchronized TransferReport execute(Publisher publisher, BooleanSupplier request) {
+        // Every check promotes a caller's reason to stop into a cancellation, so the workers, the
+        // chunk loops and the report all see the same ending.
+        BooleanSupplier stopped = () -> stopping(request);
         Option o = option.apply(new Option());
         Path root = destination == null ? null : destination.directory(o.allocator.toString()).path;
         if (root == null && routes.stream().anyMatch(route -> route.target() == null)) {
@@ -493,6 +512,19 @@ public final class Transfer {
         }
 
         return report(progress, List.of(), List.of(), failed, fatal.get());
+    }
+
+    /**
+     * Whether the transfer should stop now, remembering the reason so the rest of the engine unwinds
+     * the same way whether the caller pressed a button or disposed the subscription.
+     */
+    private boolean stopping(BooleanSupplier request) {
+        if (!request.getAsBoolean() && !stopWhen.getAsBoolean()) {
+            return false;
+        }
+        cancelled.set(true);
+
+        return true;
     }
 
     /**
