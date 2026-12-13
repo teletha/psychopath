@@ -126,6 +126,10 @@ public final class Transfer {
     private record Work(List<Dir> directories, List<Item> items, long bytes, Set<Path> kept) {
     }
 
+    /** A file which the transfer has taken up, before any of its bytes have moved. */
+    private record Start(Item item) {
+    }
+
     /** A chunk of bytes which moved for one file. */
     private record Chunk(Item item, long bytes) {
     }
@@ -1090,6 +1094,9 @@ public final class Transfer {
                     // The classic walk announces a file before it moves it, so a reader of the
                     // announced location still sees the source. Once, however often the file is tried.
                     announce.accept(item.source());
+                    // A caller watching bytes needs to know which file they belong to, which for a
+                    // three gigabyte file is worth more than waiting until it finishes.
+                    sink.send(new Start(item));
                     for (int attempt = 0;; attempt++) {
                         if (stopped.getAsBoolean()) {
                             error = new InterruptedException();
@@ -1437,6 +1444,14 @@ public final class Transfer {
          * that it did, so a partial update can be held back until the next moment worth telling about.
          */
         boolean accept(Object event) {
+            if (event instanceof Start start) {
+                // The name changes what the bar means, so it is worth telling about at once.
+                progress.location = start.item().source();
+                publish();
+                lastPublish = System.nanoTime();
+
+                return false;
+            }
             if (event instanceof Chunk chunk) {
                 landed.merge(chunk.item(), chunk.bytes(), Long::sum);
                 inFlight += chunk.bytes();

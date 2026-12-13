@@ -28,15 +28,19 @@ class TransferTest extends LocationTestHelper {
      * reused {@link Progress} (see {@code trackCopyingTo}), so a test which kept the object would read
      * the final state several times instead of the history.
      */
-    private record Mark(int files, long done, long total, long remaining) {
+    private record Mark(int files, long done, long total, long remaining, String name) {
     }
 
     private List<Mark> marks(Transfer transfer) {
         List<Mark> marks = new ArrayList();
         transfer.progress().to(progress -> marks.add(new Mark(progress.completedFiles(), progress.completedSize(),
-                progress.totalSize, progress.remainingSize())));
+                progress.totalSize, progress.remainingSize(), name(progress))));
 
         return marks;
+    }
+
+    private static String name(Progress progress) {
+        return progress.location == null ? null : progress.location.name();
     }
 
     /** The bytes a directory holds, which is the number the engine promised to move. */
@@ -400,7 +404,7 @@ class TransferTest extends LocationTestHelper {
         List<Mark> marks = new ArrayList();
         transfer.progress().to(progress -> {
             marks.add(new Mark(progress.completedFiles(), progress.completedSize(), progress.totalSize,
-                    progress.remainingSize()));
+                    progress.remainingSize(), name(progress)));
             if (marks.size() == 2) {
                 transfer.cancel();
             }
@@ -526,6 +530,25 @@ class TransferTest extends LocationTestHelper {
         }
 
         return true;
+    }
+
+    /**
+     * A bar which moves without saying what it is moving is not much help, and on a file big enough to
+     * take minutes nothing has completed yet to name.
+     */
+    @Test
+    void aFileIsNamedWhileItIsStillMoving() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("big.bin", "x".repeat(6 * 1024 * 1024));
+        });
+        Directory out = locateDirectory("Out");
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).parallel(1).adaptive(false));
+
+        assert marks.size() > 1 : "the transfer should have been watched as it went : " + marks;
+        assert marks.stream().skip(1).anyMatch(mark -> mark.name() != null && mark.files() == 0)
+                : "a name should arrive before the file finishes : " + marks;
+        assert marks.get(marks.size() - 1).name().equals("big.bin");
     }
 
     @Test
