@@ -451,6 +451,82 @@ class TransferTest extends LocationTestHelper {
         }
     }
 
+    /** A name already taken is a fact, not a stutter: waiting will not change the answer. */
+    @Test
+    void aPermanentRefusalIsNotWaitedOut() {
+        File in = locateFile("In", "new");
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("In", "old");
+        });
+        long started = System.nanoTime();
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.stopExisting()).retry(4).run();
+        long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+        assert report.failed().size() == 1 : String.valueOf(report.failed());
+        assert elapsed < 200 : "four retries would have taken seconds, saw " + elapsed + "ms";
+    }
+
+    /** Turning retries on must not make the totals lie about a transfer which never needed them. */
+    @Test
+    void retriesLeaveTheTotalsHonest() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 6; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).retry(2).parallel(4).adaptive(false));
+
+        assert marks.get(marks.size() - 1).done() == total;
+        assertMonotonic(marks);
+        assert marks.stream().allMatch(mark -> mark.done() <= mark.total()) : marks;
+    }
+
+    /**
+     * A file which fails halfway is tried again from the start, so the bytes it had already written
+     * have to be taken back. Without that the bar would end up further along than the total it promised.
+     */
+    @Test
+    void aRetriedFileDoesNotCountItsBytesTwice() throws Exception {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("bulk.bin", "x".repeat(32 * 1024 * 1024));
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+        Thread cutter = new Thread(() -> {
+            try {
+                Thread.sleep(20);
+                Files.deleteIfExists(in.file("bulk.bin").path);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException ignored) {
+                // A source which refuses to be removed simply means the copy finishes, which is fine.
+            }
+        }, "ArchiveTransferTest-cutter");
+        cutter.setDaemon(true);
+        cutter.start();
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).retry(3).parallel(1).adaptive(false));
+        cutter.join(2_000);
+
+        assert marks.stream().allMatch(mark -> mark.done() <= mark.total()) : "the bar outran the total : " + marks;
+        assert marks.get(marks.size() - 1).done() <= total;
+        assert MonotonicOk(marks);
+    }
+
+    private static boolean MonotonicOk(List<Mark> marks) {
+        for (int index = 1; index < marks.size(); index++) {
+            if (marks.get(index - 1).done() > marks.get(index).done()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     @Test
     void aTransferOfNothingIsANoop() {
         Directory in = locateDirectory("In");

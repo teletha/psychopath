@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
@@ -20,6 +21,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.ReadOnlyFileSystemException;
@@ -126,6 +128,10 @@ public final class Transfer {
 
     /** A chunk of bytes which moved for one file. */
     private record Chunk(Item item, long bytes) {
+    }
+
+    /** A file which failed and is about to be tried again, so its partial bytes are un-counted. */
+    private record Restart(Item item) {
     }
 
     /** A finished file, with what happened to it. */
@@ -416,6 +422,29 @@ public final class Transfer {
      */
     public Transfer adaptive(boolean adaptive) {
         this.adaptive = adaptive;
+
+        return this;
+    }
+
+    /** How many extra attempts a file which would not move is given. */
+    private int retry;
+
+    /**
+     * <p>
+     * Tries a file which could not be moved again, up to this many times, waiting briefly between
+     * attempts. A share drops a request now and then, and sending that one file again costs less than
+     * telling a caller that the four hundred which arrived were not enough.
+     * </p>
+     * <p>
+     * Only failures which might answer differently next time are tried again: a name already taken, a
+     * permission refused or a sealed archive is reported once, as it stands.
+     * </p>
+     *
+     * @param attempts Extra attempts after the first, {@code 0} by default.
+     * @return
+     */
+    public Transfer retry(int attempts) {
+        this.retry = Math.max(0, attempts);
 
         return this;
     }
@@ -1038,7 +1067,7 @@ public final class Transfer {
     // =======================================================
     // Running
     // =======================================================
-    /** Transfers one file and reports the outcome; it never throws into the pool. */
+    /** Transfers one file, trying it again if the storage shrugged, and never throwing into the pool. */
     private void transfer(Item item, Option o, Gate gate, Sink sink, BooleanSupplier stopped,
             Consumer<Location> announce) {
         long bytes = 0;
@@ -1051,12 +1080,30 @@ public final class Transfer {
                     error = new InterruptedException();
                 } else {
                     // The classic walk announces a file before it moves it, so a reader of the
-                    // announced location still sees the source.
+                    // announced location still sees the source. Once, however often the file is tried.
                     announce.accept(item.source());
-                    if (existing(item, o) == Existing.SKIP) {
-                        skipped = true;
-                    } else {
-                        bytes = move(item, sink);
+                    for (int attempt = 0;; attempt++) {
+                        if (stopped.getAsBoolean()) {
+                            error = new InterruptedException();
+                            break;
+                        }
+                        try {
+                            if (existing(item, o) == Existing.SKIP) {
+                                skipped = true;
+                            } else {
+                                bytes = move(item, sink);
+                            }
+                            error = null;
+                            break;
+                        } catch (Throwable e) {
+                            error = e;
+                            if (attempt >= retry || permanent(e) || !wait(attempt)) {
+                                break;
+                            }
+                            // The bytes of an unfinished attempt are taken back before the file starts
+                            // over, so a retry cannot leave the bar further along than the total.
+                            sink.send(new Restart(item));
+                        }
                     }
                 }
             } finally {
@@ -1070,6 +1117,34 @@ public final class Transfer {
         }
 
         sink.send(new Outcome(item, bytes, skipped, error));
+    }
+
+    /**
+     * Whether a failure would answer the same way tomorrow. A name taken, a permission refused or a
+     * sealed archive is a fact about the file, not a stutter of the storage.
+     */
+    private static boolean permanent(Throwable error) {
+        return error instanceof FileAlreadyExistsException || error instanceof AccessDeniedException
+                || error instanceof NotDirectoryException || error instanceof ReadOnlyFileSystemException
+                || error instanceof IllegalArgumentException || error instanceof Cancelled
+                || error instanceof InterruptedException;
+    }
+
+    /**
+     * Waits out a failing storage, giving up the wait when the transfer is no longer wanted.
+     *
+     * @return {@code true} to try again.
+     */
+    private boolean wait(int attempt) {
+        try {
+            Thread.sleep(Math.min(2_000L, 200L << attempt));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+
+            return false;
+        }
+
+        return !cancelled.get();
     }
 
     /**
@@ -1357,6 +1432,15 @@ public final class Transfer {
                     publish();
                     lastPublish = now;
                 }
+
+                return false;
+            }
+            if (event instanceof Restart restart) {
+                // The attempt is being undone; the bar goes back to where that file started.
+                long partial = landed.getOrDefault(restart.item(), 0L);
+                landed.remove(restart.item());
+                inFlight = Math.max(0, inFlight - partial);
+                progress.inflight(inFlight);
 
                 return false;
             }
