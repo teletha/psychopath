@@ -151,7 +151,15 @@ public final class Transfer {
     /** How long to wait for an event before checking the stop condition again. (milli) */
     private static final long POLL_TIMEOUT = 200L;
 
-    private final List<Location> sources;
+    /** One source and the exact place it becomes, which is what a plan with renames produces. */
+    public record Route(Location source, Location target) {
+    }
+
+    /** Where one {@link Location} has to go: a destination root, or a planned exact landing path. */
+    private record Entry(Path from, Path to, boolean planned, int strip, FileSystem fileSystem) {
+    }
+
+    private final List<Route> routes;
 
     private Directory destination;
 
@@ -159,7 +167,8 @@ public final class Transfer {
 
     private Function<Option, Option> option = o -> o;
 
-    private int parallel = 1;
+    /** {@code 0} means the engine picks a count from what the storage is like. */
+    private int parallel;
 
     private boolean adaptive = true;
 
@@ -188,36 +197,70 @@ public final class Transfer {
     /** The running {@link Progress}, so a caller can read it after {@link #cancel()}. */
     private volatile Progress progress;
 
-    private Transfer(Collection<? extends Location> sources) {
-        if (sources == null || sources.isEmpty()) {
+    private Transfer(List<Route> routes) {
+        if (routes == null || routes.isEmpty()) {
             throw new IllegalArgumentException("Sources are required.");
         }
-        this.sources = List.copyOf(sources);
+        this.routes = List.copyOf(routes);
     }
 
     /**
-     * Prepares a transfer of the given locations.
+     * Prepares a transfer of the given locations, to be aimed at {@link #to(Directory)}.
      *
      * @param sources Locations to transfer.
      * @return
      */
     public static Transfer of(Location... sources) {
-        return new Transfer(List.of(sources));
+        return of(List.of(sources));
     }
 
     /**
-     * Prepares a transfer of the given locations.
+     * Prepares a transfer of the given locations, to be aimed at {@link #to(Directory)}.
      *
      * @param sources Locations to transfer.
      * @return
      */
     public static Transfer of(Collection<? extends Location> sources) {
-        return new Transfer(sources);
+        if (sources == null) {
+            throw new IllegalArgumentException("Sources are required.");
+        }
+
+        return new Transfer(sources.stream().map(source -> new Route(source, null)).toList());
+    }
+
+    /**
+     * <p>
+     * Prepares a transfer along the given routes, where each source carries its own destination. A
+     * planner which renames or sorts files into different folders already knows where everything goes,
+     * and saying so here keeps the engine from re-deciding it.
+     * </p>
+     * <p>
+     * A route aimed at a {@link Directory} keeps the source's name inside it; aimed at a {@link File},
+     * the source becomes exactly that path. The classic {@link Option} selection is not applied to
+     * routes, because the plan has already made the selection; the existing-file mode still is.
+     * </p>
+     *
+     * @param routes Source and destination pairs.
+     * @return
+     */
+    public static Transfer routes(Route... routes) {
+        return routes(List.of(routes));
+    }
+
+    /**
+     * Prepares a transfer along the given routes.
+     *
+     * @param routes Source and destination pairs.
+     * @return
+     */
+    public static Transfer routes(Collection<Route> routes) {
+        return new Transfer(routes == null ? List.of() : List.copyOf(routes));
     }
 
     /**
      * Sets the destination directory. Sources are allocated under it exactly as the classic copy and
-     * move operations allocate them, {@link Option#allocateIn(String)} included.
+     * move operations allocate them, {@link Option#allocateIn(String)} included. Not needed when every
+     * {@link Route} carries its own destination.
      *
      * @param destination A destination {@link Directory}.
      * @return
@@ -267,14 +310,18 @@ public final class Transfer {
     }
 
     /**
-     * Allows up to this many files to travel at once. The default of 1 keeps the behaviour of the
-     * classic operations, where the next file starts when the one before it finished.
+     * <p>
+     * Allows up to this many files to travel at once. Leaving it unset lets the engine choose from the
+     * storage it measured, more where a request waits on a network and fewer on a local disk;
+     * {@code 1} makes the next file start when the one before it finished, the way the classic
+     * operations do.
+     * </p>
      *
      * @param parallel A maximum number of concurrent files.
      * @return
      */
     public Transfer parallel(int parallel) {
-        this.parallel = Math.max(1, parallel);
+        this.parallel = Math.max(0, parallel);
 
         return this;
     }
@@ -381,16 +428,17 @@ public final class Transfer {
      * @return A {@link TransferReport}.
      */
     private synchronized TransferReport execute(Publisher publisher, BooleanSupplier stopped) {
-        if (destination == null) {
+        Option o = option.apply(new Option());
+        Path root = destination == null ? null : destination.directory(o.allocator.toString()).path;
+        if (root == null && routes.stream().anyMatch(route -> route.target() == null)) {
             throw new IllegalStateException("A destination is required.");
         }
-        Option o = option.apply(new Option());
-        Path root = destination.directory(o.allocator.toString()).path;
+        List<Entry> entries = entries(o, root);
 
         if (mode == Mode.MOVE) {
-            checkWritable();
-            List<Tree> trees = wholeTrees(o, root);
-            if (!trees.isEmpty()) {
+            checkWritable(entries);
+            List<Tree> trees = wholeTrees(entries, o);
+            if (trees.size() == entries.size() && !trees.isEmpty()) {
                 TransferReport renamed = rename(trees, publisher, stopped);
                 if (renamed != null) {
                     return renamed;
@@ -398,10 +446,10 @@ public final class Transfer {
             }
         }
 
-        if (o.sync) {
-            synchronize(o, root);
+        if (o.sync && root != null) {
+            synchronize(o, root, entries);
         }
-        Work work = measure(o, root);
+        Work work = measure(o, entries);
         Progress progress = this.progress = new Progress(work.items().size(), work.bytes());
         publisher.accept(progress);
         if (stopped.getAsBoolean()) {
@@ -409,26 +457,27 @@ public final class Transfer {
         }
 
         List<Item> items = work.items();
+        int workers = workers(items);
         Map<Location, Throwable> failed = new LinkedHashMap();
         AtomicReference<Throwable> fatal = new AtomicReference();
         createRoot(root, fatal);
         if (fatal.get() == null) {
-            ExecutorService workers = Executors.newFixedThreadPool(workers(items), named("Transfer"));
-            Gate gate = new Gate(Math.max(1, Math.min(parallel, items.size())), parallel);
+            ExecutorService pool = Executors.newFixedThreadPool(workers, named("Transfer"));
+            Gate gate = new Gate(Math.max(1, Math.min(workers, items.size())), workers);
             LinkedBlockingQueue<Object> events = new LinkedBlockingQueue();
             CountDownLatch settled = new CountDownLatch(items.size());
             List<Location> transferred = new ArrayList();
             List<Location> skipped = new ArrayList();
             try {
-                createDirectories(workers, gate, work.directories(), stopped, fatal);
+                createDirectories(pool, gate, work.directories(), stopped, fatal);
                 for (Item item : items) {
-                    workers.execute(() -> {
+                    pool.execute(() -> {
                         Outcome outcome = transfer(item, o, gate, events, stopped);
                         events.add(outcome);
                         settled.countDown();
                     });
                 }
-                Thread tuner = adaptive && parallel > 1 ? tune(gate) : null;
+                Thread tuner = adaptive && workers > 1 ? tune(gate) : null;
                 pump(progress, publisher, events, settled, items.size(), transferred, skipped, failed, fatal,
                         stopped);
                 if (tuner != null) {
@@ -436,7 +485,7 @@ public final class Transfer {
                 }
             } finally {
                 gate.wake();
-                workers.shutdownNow();
+                pool.shutdownNow();
             }
             tidy(work, o);
 
@@ -447,18 +496,37 @@ public final class Transfer {
     }
 
     /**
+     * Turns the {@link Route}s into where each source has to go. A route which names its own target is
+     * planned: the source lands exactly there and the classic selection does not apply to it.
+     */
+    private List<Entry> entries(Option o, Path root) {
+        List<Entry> entries = new ArrayList(routes.size());
+        for (Route route : routes) {
+            Location source = route.source();
+            Location target = route.target();
+            if (target == null) {
+                entries.add(new Entry(source.path, root, false, o.strip, source.path.getFileSystem()));
+            } else {
+                entries.add(new Entry(source.path, target.path, true, 1, source.path.getFileSystem()));
+            }
+        }
+
+        return entries;
+    }
+
+    /**
      * Removes what the destination holds and no source asks for, which is what makes a synchronized
      * transfer a mirror rather than an accumulation.
      */
-    private void synchronize(Option o, Path root) {
+    private void synchronize(Option o, Path root, List<Entry> entries) {
         List<Path> bases = new ArrayList();
-        for (Location source : sources) {
-            Path from = source.path;
+        for (Entry entry : entries) {
+            Path from = entry.from();
             if (Files.exists(from)) {
-                bases.add(o.strip == 0 && Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS) ? from.getParent() : from);
+                bases.add(entry.strip() == 0 ? from.getParent() : from);
             }
         }
-        Scan scan = new Scan(root, o, FileSystems.getDefault());
+        Scan scan = new Scan(root, o, FileSystems.getDefault(), o.strip);
         try (Stream<Path> tree = Files.walk(root)) {
             tree.filter(path -> !path.equals(root)).filter(Files::isRegularFile).filter(path -> {
                 Path relative = root.relativize(path);
@@ -478,7 +546,7 @@ public final class Transfer {
     private TransferReport report(Progress progress, List<Location> transferred, List<Location> skipped,
             Map<Location, Throwable> failed, Throwable fatal) {
         if (fatal != null && failed.isEmpty()) {
-            failed.put(sources.get(0), fatal);
+            failed.put(routes.get(0).source(), fatal);
         }
 
         return new TransferReport(progress, List.copyOf(transferred), List.copyOf(skipped), Map.copyOf(failed),
@@ -489,10 +557,9 @@ public final class Transfer {
     // Planning
     // =======================================================
     /** A read-only archive cannot give its files away. */
-    private void checkWritable() {
-        for (Location source : sources) {
-            FileSystem fs = source.path.getFileSystem();
-            if (fs instanceof ArchiveFileSystem archive && archive.isReadOnly()) {
+    private void checkWritable(List<Entry> entries) {
+        for (Entry entry : entries) {
+            if (entry.fileSystem() instanceof ArchiveFileSystem archive && archive.isReadOnly()) {
                 throw new ReadOnlyFileSystemException();
             }
         }
@@ -503,18 +570,21 @@ public final class Transfer {
      * the selection, and both ends on one volume. An empty list means the files have to travel one by
      * one.
      */
-    private List<Tree> wholeTrees(Option o, Path root) {
-        if (o.strip != 0 || !o.patterns.isEmpty() || o.filter != null || o.sync || o.depth != Integer.MAX_VALUE) {
+    private List<Tree> wholeTrees(List<Entry> entries, Option o) {
+        if (!o.patterns.isEmpty() || o.filter != null || o.sync || o.depth != Integer.MAX_VALUE) {
             return List.of();
         }
         List<Tree> trees = new ArrayList();
-        for (Location source : sources) {
-            Path from = source.path;
+        for (Entry entry : entries) {
+            Path from = entry.from();
             if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
             }
-            Path to = root.resolve(from.getFileName().toString());
-            if (same(from, root) || Files.exists(to) || !Volumes.renameable(from, to)) {
+            // A planned route already names where the tree lands; otherwise the departure name is kept.
+            Path to = entry.planned() ? entry.to() : (entry.strip() == 0 ? entry.to().resolve(from.getFileName()
+                    .toString()) : null);
+            if (to == null || same(from, to) || same(from, entry.to()) || Files.exists(to) || !Volumes.renameable(from,
+                    to)) {
                 return List.of();
             }
             trees.add(new Tree(from, to));
@@ -555,24 +625,31 @@ public final class Transfer {
     }
 
     /** Measures the sources once, so the totals and the layout are known before anything moves. */
-    private Work measure(Option o, Path root) {
+    private Work measure(Option o, List<Entry> entries) {
         List<Dir> directories = new ArrayList();
         List<Item> items = new ArrayList();
         Set<Path> roots = new HashSet();
         long[] bytes = new long[1];
 
-        for (Location source : sources) {
-            Path from = source.path;
+        for (Entry entry : entries) {
+            Path from = entry.from();
             if (Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
                 // The classic copy and move keep the departure name, which the base path encodes.
-                Path base = o.strip == 0 ? from.getParent() : from;
-                Scan scan = new Scan(root, o, from.getFileSystem());
+                Path base = entry.strip() == 0 ? from.getParent() : from;
+                Scan scan = new Scan(entry.to(), o, entry.fileSystem(), entry.strip());
+                // The walk maps a directory onto its own destination root without visiting that root,
+                // so it has to be asked for here or the first file would land nowhere.
+                directories.add(new Dir(null, scan.root));
                 roots.add(from);
                 measure(from, base, scan, o, directories, items, bytes);
             } else if (Files.exists(from)) {
                 long size = size(from);
-                items.add(new Item(Locator.file(from), from, root.resolve(from.getFileName().toString()), size,
-                        time(from)));
+                Path to = entry.planned() ? entry.to() : entry.to().resolve(from.getFileName().toString());
+                items.add(new Item(Locator.file(from), from, to, size, time(from)));
+                if (entry.planned() && to.getParent() != null) {
+                    // A route may name a folder nothing else creates, so ask for it explicitly.
+                    directories.add(new Dir(null, to.getParent()));
+                }
                 bytes[0] += size;
             }
         }
@@ -619,7 +696,7 @@ public final class Transfer {
     }
 
     private void createRoot(Path root, AtomicReference<Throwable> fatal) {
-        if (Files.exists(root)) {
+        if (root == null || Files.exists(root)) {
             return;
         }
         try {
@@ -675,6 +752,10 @@ public final class Transfer {
         List<Dir> deepest = new ArrayList(directories);
         java.util.Collections.reverse(deepest);
         for (Dir dir : deepest) {
+            if (dir.from() == null) {
+                // A folder the plan asked for is meant to hold its files, not to be tidied away.
+                continue;
+            }
             if (mode == Mode.MOVE && !(o.strip > 0 && work.roots().contains(dir.from()))) {
                 deleteIfEmpty(dir.from());
             }
@@ -1054,18 +1135,32 @@ public final class Transfer {
 
     /** The pool size: never more workers than files, and never across a staged archive. */
     private int workers(List<Item> items) {
-        int size = Math.max(1, Math.min(parallel, items.size()));
-        if (size == 1) {
+        if (items.isEmpty()) {
             return 1;
         }
         for (Item item : items) {
-            if (!Volumes.onDisk(item.to())) {
+            if (!Volumes.onDisk(item.from()) || !Volumes.onDisk(item.to())) {
                 // An archive provider stages its entries, so those transfers have to be serialized.
                 return 1;
             }
         }
+        int wanted = parallel > 0 ? parallel : (remote(items) ? 8 : 4);
 
-        return size;
+        return Math.max(1, Math.min(wanted, items.size()));
+    }
+
+    /** A share answers slowly, and that wait is what several files at once can overlap. */
+    private boolean remote(List<Item> items) {
+        if (Volumes.remote(items.get(0).to())) {
+            return true;
+        }
+        for (Item item : items) {
+            if (Volumes.remote(item.from())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static ThreadFactory named(String prefix) {
@@ -1145,9 +1240,9 @@ public final class Transfer {
 
         private final BiPredicate<Path, BasicFileAttributes> directory;
 
-        Scan(Path root, Option o, FileSystem fs) {
+        Scan(Path root, Option o, FileSystem fs, int strip) {
             this.root = root;
-            this.strip = o.strip;
+            this.strip = strip;
             BiPredicate<Path, BasicFileAttributes> include = o.filter;
             BiPredicate<Path, BasicFileAttributes> exclude = null;
             BiPredicate<Path, BasicFileAttributes> directory = null;

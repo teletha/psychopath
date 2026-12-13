@@ -127,6 +127,13 @@ class TransferBenchmarkTest {
         run("engine (4 files)", destination("engine-four"), () -> engine(4));
         run("engine (8 files)", destination("engine-eight"), () -> engine(8));
         run("engine (16 files)", destination("engine-sixteen"), () -> engine(16));
+        run("engine (auto)", destination("engine-auto"), () -> {
+            int[] reports = new int[1];
+            long elapsed = time(() -> Transfer.of(Locator.directory(scratch)).to(Locator.directory(destination()))
+                    .progress().to(ignored -> reports[0]++));
+            record(String.format("   %s : %6.1f MB/s, %d progress reports", "engine", rate(corpus, elapsed),
+                    reports[0]));
+        });
 
         // The same corpus without the one large file, to see what the pipeline contributes.
         run("engine small only", destination("engine-small"), () -> {

@@ -509,4 +509,93 @@ class TransferTest extends LocationTestHelper {
         assert one.isAbsent();
         assert two.isAbsent();
     }
+
+    @Test
+    void aRouteNamesExactlyWhereEachSourceBecomes() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("photo.png", "png");
+            $.dir("clip", () -> {
+                $.file("note.txt", "note");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(in.file("photo.png"), out.file("renamed.png")),
+                new Transfer.Route(in.directory("clip"), out.directory("kept"))).parallel(1).run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert out.file("renamed.png").text().trim().equals("png");
+        assert out.file("kept/note.txt").text().trim().equals("note");
+        assert in.file("photo.png").isPresent();
+    }
+
+    @Test
+    void aMovedTreeFollowsItsRoute() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.file("2", "two");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(in, out.directory("renamed"))).move().run();
+
+        assert report.isComplete();
+        assert out.file("renamed/1").isPresent();
+        assert out.file("renamed/2").isPresent();
+        assert in.isAbsent();
+    }
+
+    /** A planner may send one file to a new name and another to a different folder in one call. */
+    @Test
+    void routesCanSpreadSourcesAcrossDestinations() {
+        File one = locateFile("One", "first");
+        File two = locateFile("Two", "second");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(one, out.file("first copy.txt")),
+                new Transfer.Route(two, out.directory("elsewhere").file("second copy.txt"))).parallel(4).adaptive(false)
+                        .run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 2;
+        assert out.file("first copy.txt").isPresent();
+        assert out.file("elsewhere/second copy.txt").text().trim().equals("second");
+        assert one.isPresent();
+    }
+
+    /** A planned move which fits in one rename must not be measured file by file first. */
+    @Test
+    void aPlannedMoveStillUsesTheRenameFastPath() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 30; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(in, out.directory("moved"))).move().run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 1;
+        assert out.directory("moved/file29").isPresent();
+        assert in.isAbsent();
+    }
+
+    @Test
+    void aRouteOntoAnExistingNameFollowsTheExistingMode() {
+        File in = locateFile("In", "new");
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("taken", "old");
+        });
+
+        TransferReport skipped = Transfer.routes(new Transfer.Route(in, out.file("taken"))).option(o -> o.skipExisting())
+                .run();
+        assert out.file("taken").text().trim().equals("old");
+        assert skipped.skipped().size() == 1;
+
+        TransferReport replaced = Transfer.routes(new Transfer.Route(in, out.file("taken"))).option(o -> o.replaceExisting())
+                .run();
+        assert out.file("taken").text().trim().equals("new");
+        assert replaced.transferred().size() == 1;
+    }
 }
