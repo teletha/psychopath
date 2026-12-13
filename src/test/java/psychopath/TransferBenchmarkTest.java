@@ -135,6 +135,15 @@ class TransferBenchmarkTest {
                     reports[0]));
         });
 
+        // What the classic stream gets now that it runs on the engine, without the caller changing a line.
+        run("classic stream", destination("classic-track"), () -> {
+            int[] reports = new int[1];
+            long elapsed = time(() -> Locator.directory(scratch).trackCopyingTo(Locator.directory(destination()),
+                    o -> o).to(ignored -> reports[0]++));
+            record(String.format("   %s : %6.1f MB/s, %d progress reports", "track", rate(corpus, elapsed),
+                    reports[0]));
+        });
+
         // The same corpus without the one large file, to see what the pipeline contributes.
         run("engine small only", destination("engine-small"), () -> {
             int[] reports = new int[1];

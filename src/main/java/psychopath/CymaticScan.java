@@ -14,13 +14,11 @@ import static java.nio.file.StandardWatchEventKinds.*;
 
 import java.io.IOException;
 import java.nio.file.ClosedWatchServiceException;
-import java.nio.file.CopyOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.FileVisitor;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
@@ -48,7 +46,6 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
     private final Path from;
 
     /** The destination. */
-    private final Path to;
 
     /** The operation type. */
     private final int type;
@@ -66,7 +63,6 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
     private BiPredicate<Path, BasicFileAttributes> directory;
 
     /** The copy options */
-    private final CopyOption[] copies;
 
     /**
      * <p>
@@ -84,22 +80,13 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
      * <li>5 - observe</li>
      * </ol>
      */
-    CymaticScan(Directory from, Directory to, int type, Observer observer, Disposable disposer, Option o) {
+    CymaticScan(Directory from, int type, Observer observer, Disposable disposer, Option o) {
         this.type = type;
         this.observer = observer;
         this.disposer = disposer;
         this.include = o.filter;
         this.o = o;
-
-        Set<CopyOption> copies = new HashSet();
-        if (type == 0) copies.add(StandardCopyOption.COPY_ATTRIBUTES);
-        if (o.existingMode <= 2) copies.add(StandardCopyOption.REPLACE_EXISTING);
-        this.copies = copies.toArray(new CopyOption[copies.size()]);
-
-        // The copy and move operations need the root path.
-        if (o.strip == 0 && type < 2) from = from.parent();
         this.from = from.path;
-        this.to = to.directory(o.allocator.toString()).path;
 
         // Parse and create path matchers.
         for (String pattern : o.patterns) {
@@ -157,11 +144,6 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
         }
 
         switch (type) {
-        case 0: // copy
-        case 1: // move
-            Files.createDirectories(resolve(to, relative));
-            // fall-through to reduce footprint
-
         case 2: // delete
         case 3: // walk file
             return CONTINUE;
@@ -187,19 +169,8 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
         }
 
         switch (type) {
-        case 0: // copy
-        case 1: // move
-            Directory dir = Locator.directory(resolve(to, from.relativize(path)));
-
-            if (dir.isEmpty()) {
-                Files.delete(dir.path);
-            } else {
-                Files.setLastModifiedTime(dir.path, Files.getLastModifiedTime(path));
-            }
-            // fall-through to reduce footprint
-
         case 2: // delete
-            if (type != 0 && (o.strip == 0 || from != path) && Locator.directory(path).isEmpty()) {
+            if ((o.strip == 0 || from != path) && Locator.directory(path).isEmpty()) {
                 Files.delete(path);
             }
             // fall-through to reduce footprint
@@ -226,20 +197,6 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
                 observer.accept(Locator.file(path));
 
                 switch (type) {
-                case 0: // copy
-                    Path copyDestination = resolve(to, relative);
-                    if (o.canReplace(path, copyDestination)) {
-                        Files.copy(path, copyDestination, copies);
-                    }
-                    break;
-
-                case 1: // move
-                    Path moveDestination = resolve(to, relative);
-                    if (o.canReplace(path, moveDestination)) {
-                        Files.move(path, moveDestination, copies);
-                    }
-                    break;
-
                 case 2: // delete
                     Files.delete(path);
                     break;
@@ -250,18 +207,6 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
             }
         }
         return CONTINUE;
-    }
-
-    private Path resolve(Path to, Path relative) {
-        if (1 < o.strip) {
-            int count = relative.getNameCount();
-            if (count == 1) {
-                relative = relative.resolveSibling("");
-            } else {
-                relative = relative.subpath(o.strip - 1, count);
-            }
-        }
-        return to.resolve(relative.toString());
     }
 
     /**
@@ -306,7 +251,7 @@ class CymaticScan implements FileVisitor<Path>, Runnable, Disposable {
      * @param patterns Name matching patterns.
      */
     CymaticScan(Directory directory, Observer observer, Disposable disposer, String... patterns) {
-        this(directory, directory, 5, observer, disposer, new Option().glob(patterns));
+        this(directory, 5, observer, disposer, new Option().glob(patterns));
 
         try {
             this.service = directory.path.getFileSystem().newWatchService();

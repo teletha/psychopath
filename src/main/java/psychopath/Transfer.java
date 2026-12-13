@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.stream.Stream;
@@ -111,8 +112,12 @@ public final class Transfer {
     private record Item(File source, Path from, Path to, long size, FileTime time) {
     }
 
-    /** One directory which appears at both ends, so its shape and timestamp can be kept. */
-    private record Dir(Path from, Path to) {
+    /**
+     * One directory which appears at both ends, so its shape and timestamp can be kept. A directory
+     * which only exists to receive files ({@code from} absent) or which is the destination itself
+     * ({@code prune} off) is filled but not tidied away.
+     */
+    private record Dir(Path from, Path to, boolean prune) {
     }
 
     /** The measured work: directories to create, files to transfer, and the byte total. */
@@ -177,6 +182,37 @@ public final class Transfer {
     private boolean adaptive = true;
 
     private boolean keeping;
+
+    /** Whether one rename may carry a whole tree, instead of one event per file. */
+    private boolean bulkRename = true;
+
+    /** Whether the first file which cannot be moved ends the transfer. */
+    private boolean failFast;
+
+    /** Whether the classic stream shape is being preserved, order included. */
+    private boolean classic;
+
+    /**
+     * <p>
+     * Behaves like the classic walk: every selected {@link Location} is announced before it moves, one
+     * failure ends the operation, and no tree is carried by a single rename, because a rename has no
+     * files to announce one by one.
+     * </p>
+     * <p>
+     * The files still travel concurrently, which is where the speed is; only their announcement order
+     * follows completion rather than the tree. Nothing which reads the announced file's size, name or
+     * count can tell the difference.
+     * </p>
+     *
+     * @return
+     */
+    public Transfer classic() {
+        this.bulkRename = false;
+        this.failFast = true;
+        this.classic = true;
+
+        return this;
+    }
 
     /**
      * <p>
@@ -465,6 +501,39 @@ public final class Transfer {
 
     /**
      * <p>
+     * Builds the stream which announces every selected {@link Location} as the transfer takes it up,
+     * which is the shape {@code observeCopyingTo} and {@code observeMovingTo} have always had: one item
+     * per file, a file the existing-file mode leaves alone is still announced, and the stream ends in
+     * error at the first file which cannot be moved.
+     * </p>
+     * <p>
+     * Combine with {@link #classic()} to keep the classic behaviour in full.
+     * </p>
+     *
+     * @return A event stream which emits the operated {@link Location}s.
+     */
+    public Signal<Location> locations() {
+        return new Signal<>((observer, disposer) -> {
+            disposer.add(this::cancel);
+            try {
+                TransferReport report = execute(ignored -> {
+                }, () -> disposer.isDisposed() || cancelled.get(), file -> observer.accept(file));
+                Throwable error = report.failed().values().stream().findFirst().orElse(null);
+                if (error != null) {
+                    observer.error(error);
+                } else {
+                    observer.complete();
+                }
+            } catch (Throwable e) {
+                observer.error(e);
+            }
+
+            return disposer;
+        });
+    }
+
+    /**
+     * <p>
      * Runs the transfer on this thread and waits for its outcome. The failures of individual files
      * are collected in the report rather than thrown, because a half-copied tree is information a
      * caller needs in order to retry.
@@ -485,9 +554,25 @@ public final class Transfer {
      * @return A {@link TransferReport}.
      */
     private synchronized TransferReport execute(Publisher publisher, BooleanSupplier request) {
+        return execute(publisher, request, null);
+    }
+
+    /**
+     * Runs the transfer, announcing every selected file to {@code emitted} before it moves, which is
+     * what the classic {@code observe*} streams do.
+     */
+    private synchronized TransferReport execute(Publisher publisher, BooleanSupplier request,
+            Consumer<Location> emitted) {
         // Every check promotes a caller's reason to stop into a cancellation, so the workers, the
         // chunk loops and the report all see the same ending.
         BooleanSupplier stopped = () -> stopping(request);
+        Object announcing = new Object();
+        Consumer<Location> announce = emitted == null ? file -> {
+        } : file -> {
+            synchronized (announcing) {
+                emitted.accept(file);
+            }
+        };
         Option o = option.apply(new Option());
         Path root = destination == null ? null : destination.directory(o.allocator.toString()).path;
         if (root == null && routes.stream().anyMatch(route -> route.target() == null)) {
@@ -497,7 +582,7 @@ public final class Transfer {
 
         if (mode == Mode.MOVE) {
             checkWritable(entries);
-            List<Tree> trees = wholeTrees(entries, o);
+            List<Tree> trees = bulkRename ? wholeTrees(entries, o) : List.of();
             if (trees.size() == entries.size() && !trees.isEmpty()) {
                 TransferReport renamed = rename(trees, publisher, stopped);
                 if (renamed != null) {
@@ -511,13 +596,15 @@ public final class Transfer {
         }
         Work work = measure(o, entries);
         Progress progress = this.progress = new Progress(work.items().size(), work.bytes());
-        publisher.accept(progress);
+        synchronized (announcing) {
+            publisher.accept(progress);
+        }
         if (stopped.getAsBoolean()) {
             return finished(new TransferReport(progress, List.of(), List.of(), Map.of(), true));
         }
 
         List<Item> items = work.items();
-        int workers = workers(items);
+        int workers = workers(items, o);
         Map<Location, Throwable> failed = new LinkedHashMap();
         AtomicReference<Throwable> fatal = new AtomicReference();
         createRoot(root, fatal);
@@ -532,14 +619,14 @@ public final class Transfer {
                 createDirectories(pool, gate, work.directories(), o, stopped, fatal);
                 for (Item item : items) {
                     pool.execute(() -> {
-                        Outcome outcome = transfer(item, o, gate, events, stopped);
+                        Outcome outcome = transfer(item, o, gate, events, stopped, announce);
                         events.add(outcome);
                         settled.countDown();
                     });
                 }
                 Thread tuner = adaptive && workers > 1 ? tune(gate) : null;
                 pump(progress, publisher, events, settled, items.size(), transferred, skipped, failed, fatal,
-                        stopped);
+                        stopped, announcing);
                 if (tuner != null) {
                     tuner.interrupt();
                 }
@@ -603,7 +690,8 @@ public final class Transfer {
         try (Stream<Path> tree = Files.walk(root)) {
             tree.filter(path -> !path.equals(root)).filter(Files::isRegularFile).filter(path -> {
                 Path relative = root.relativize(path);
-                return scan.accept(relative, null) && bases.stream().noneMatch(base -> Files.exists(base.resolve(relative)));
+                return scan.accept(relative, null) && bases.stream()
+                        .noneMatch(base -> Files.exists(base.resolve(relative.toString())));
             }).forEach(path -> {
                 try {
                     Files.delete(path);
@@ -711,9 +799,11 @@ public final class Transfer {
                 Path base = entry.strip() == 0 ? from.getParent() : from;
                 Scan scan = new Scan(entry.to(), o, entry.fileSystem(), entry.strip());
                 // The walk maps a directory onto its own destination root without visiting that root,
-                // so it has to be asked for here or the first file would land nowhere. A planned route
-                // also has to be *finished* there: its source is the directory being moved.
-                directories.add(new Dir(entry.planned() ? from : null, scan.root));
+                // so it has to be asked for here or the first file would land nowhere. Where the source
+                // root itself is what gets copied (a planned route, or a stripped selection), its
+                // timestamp belongs to that root as well.
+                boolean mapped = entry.planned() || entry.strip() > 0;
+                directories.add(new Dir(mapped ? from : null, scan.root, entry.planned()));
                 if (!entry.planned() && entry.strip() > 0) {
                     // Stripping means the contents were asked for, so the emptied shell stays.
                     kept.add(from);
@@ -725,15 +815,18 @@ public final class Transfer {
                 items.add(new Item(Locator.file(from), from, to, size, time(from)));
                 if (entry.planned() && to.getParent() != null) {
                     // A route may name a folder nothing else creates, so ask for it explicitly.
-                    directories.add(new Dir(null, to.getParent()));
+                    directories.add(new Dir(null, to.getParent(), false));
                 }
                 bytes[0] += size;
             }
         }
         // Biggest first, so a lone huge file does not wait behind a hundred small ones, and stable
-        // within that so a sequential transfer stays reproducible.
-        items.sort(Comparator.comparingLong((Item item) -> item.size()).reversed()
-                .thenComparing(item -> item.from().toString()));
+        // within that so a sequential transfer stays reproducible. The classic stream leaves the order
+        // of the tree alone, because that is the order its callers have always seen.
+        if (!classic) {
+            items.sort(Comparator.comparingLong((Item item) -> item.size()).reversed()
+                    .thenComparing(item -> item.from().toString()));
+        }
         directories.sort(Comparator.comparingInt(dir -> dir.to().getNameCount()));
         measuring.accept(items.size());
 
@@ -766,7 +859,7 @@ public final class Transfer {
                     }
                     Path made = scan.locate(relative);
                     if (!made.equals(scan.root)) {
-                        directories.add(new Dir(path, made));
+                        directories.add(new Dir(path, made, true));
                     }
                     return FileVisitResult.CONTINUE;
                 }
@@ -872,11 +965,11 @@ public final class Transfer {
                 // A folder the plan asked for is meant to hold its files, not to be tidied away.
                 continue;
             }
-            if (mode == Mode.MOVE && !work.kept().contains(dir.from())) {
+            if (dir.prune() && mode == Mode.MOVE && !work.kept().contains(dir.from())) {
                 deleteIfEmpty(dir.from());
             }
             keepTime(dir.from(), dir.to());
-            if (!keeping) {
+            if (dir.prune() && !keeping) {
                 deleteIfEmpty(dir.to());
             }
         }
@@ -897,7 +990,7 @@ public final class Transfer {
     // =======================================================
     /** Transfers one file and reports the outcome; it never throws into the pool. */
     private Outcome transfer(Item item, Option o, Gate gate, LinkedBlockingQueue<Object> events,
-            BooleanSupplier stopped) {
+            BooleanSupplier stopped, Consumer<Location> announce) {
         long bytes = 0;
         boolean skipped = false;
         Throwable error = null;
@@ -906,10 +999,15 @@ public final class Transfer {
             try {
                 if (stopped.getAsBoolean()) {
                     error = new InterruptedException();
-                } else if (existing(item, o) == Existing.SKIP) {
-                    skipped = true;
                 } else {
-                    bytes = move(item, events);
+                    // The classic walk announces a file before it moves it, so a reader of the
+                    // announced location still sees the source.
+                    announce.accept(item.source());
+                    if (existing(item, o) == Existing.SKIP) {
+                        skipped = true;
+                    } else {
+                        bytes = move(item, events);
+                    }
                 }
             } finally {
                 gate.release();
@@ -997,7 +1095,7 @@ public final class Transfer {
                 total += read;
             }
         } catch (ClosedByInterruptException e) {
-            throw new IOException("The transfer is cancelled.", e);
+            throw new Cancelled();
         }
         keepTime(item);
 
@@ -1064,7 +1162,7 @@ public final class Transfer {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            failure.compareAndSet(null, new IOException("The transfer is cancelled.", e));
+            failure.compareAndSet(null, new Cancelled());
         } finally {
             reader.interrupt();
         }
@@ -1136,9 +1234,18 @@ public final class Transfer {
         }
     }
 
+    /** A file which stopped because the transfer did: not a failure of the file itself. */
+    private static final class Cancelled extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        Cancelled() {
+            super("The transfer is cancelled.");
+        }
+    }
+
     private void checkCancelled() throws IOException {
         if (cancelled.get()) {
-            throw new IOException("The transfer is cancelled.");
+            throw new Cancelled();
         }
     }
 
@@ -1148,7 +1255,8 @@ public final class Transfer {
      */
     private void pump(Progress progress, Publisher publisher, LinkedBlockingQueue<Object> events,
             CountDownLatch settled, int total, List<Location> transferred, List<Location> skipped,
-            Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, BooleanSupplier stopped) {
+            Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, BooleanSupplier stopped,
+            Object announcing) {
         long lastReport = System.nanoTime();
         long inFlight = 0;
         int finished = 0;
@@ -1174,7 +1282,9 @@ public final class Transfer {
                 inFlight = Math.max(0, inFlight - partial);
                 settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
                 progress.inflight(inFlight);
-                publisher.accept(progress);
+                synchronized (announcing) {
+                    publisher.accept(progress);
+                }
                 lastReport = System.nanoTime();
                 continue;
             } else if (settled.getCount() == 0) {
@@ -1185,7 +1295,9 @@ public final class Transfer {
             }
             long now = System.nanoTime();
             if (now - lastReport >= REPORT_INTERVAL) {
-                publisher.accept(progress);
+                synchronized (announcing) {
+                    publisher.accept(progress);
+                }
                 lastReport = now;
             }
         }
@@ -1196,7 +1308,7 @@ public final class Transfer {
     private void settle(Progress progress, Outcome outcome, long credited, List<Location> transferred,
             List<Location> skipped, Map<Location, Throwable> failed, AtomicReference<Throwable> fatal) {
         Throwable error = outcome.error();
-        if (error instanceof InterruptedException) {
+        if (error instanceof InterruptedException || error instanceof Cancelled) {
             // A cancelled file is neither a failure nor a transfer, but it is no longer pending.
             progress.update(outcome.item().source(), credited);
             return;
@@ -1205,6 +1317,10 @@ public final class Transfer {
             failed.put(outcome.item().source(), error);
             fatal.compareAndSet(null, error);
             progress.update(outcome.item().source(), credited);
+            if (failFast) {
+                // The classic walk stops where a file stops it.
+                cancel();
+            }
             return;
         }
         if (outcome.skipped()) {
@@ -1250,7 +1366,7 @@ public final class Transfer {
     }
 
     /** The pool size: never more workers than files, and never across a staged archive. */
-    private int workers(List<Item> items) {
+    private int workers(List<Item> items, Option o) {
         if (items.isEmpty()) {
             return 1;
         }
@@ -1260,7 +1376,11 @@ public final class Transfer {
                 return 1;
             }
         }
-        int wanted = parallel > 0 ? parallel : (remote(items) ? 8 : 4);
+        // The builder answers first, then the option the caller brought, then what the storage suggests.
+        int wanted = parallel > 0 ? parallel : o.parallel;
+        if (wanted == 0) {
+            wanted = remote(items) ? 8 : 4;
+        }
 
         return Math.max(1, Math.min(wanted, items.size()));
     }

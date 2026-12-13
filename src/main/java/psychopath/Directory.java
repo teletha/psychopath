@@ -185,7 +185,7 @@ public class Directory extends Location<Directory> {
                         }
                     });
                 }
-                Files.walkFileTree(path, Set.of(), o.depth, new CymaticScan(this, out, type, observer, disposer, strip ? o.strip() : o));
+                Files.walkFileTree(path, Set.of(), o.depth, new CymaticScan(this, type, observer, disposer, strip ? o.strip() : o));
                 observer.complete();
             } catch (Throwable e) {
                 observer.error(e);
@@ -247,7 +247,7 @@ public class Directory extends Location<Directory> {
      */
     @Override
     public Signal<Location> observeCopyingTo(Directory destination, Function<Option, Option> option) {
-        return walk(Location.class, destination, 0, option);
+        return transferring(destination, option, Transfer.Mode.COPY);
     }
 
     /**
@@ -270,7 +270,28 @@ public class Directory extends Location<Directory> {
      */
     @Override
     public Signal<Location> observeMovingTo(Directory destination, Function<Option, Option> option) {
-        return walk(Location.class, destination, 1, option);
+        return transferring(destination, option, Transfer.Mode.MOVE);
+    }
+
+    /**
+     * <p>
+     * Carries this directory to the destination with the transfer engine, which measures the tree
+     * before moving it, sends several files at once where the storage answers slowly, and never lets a
+     * move across volumes copy without announcing the files it moves.
+     * </p>
+     * <p>
+     * {@link Transfer#classic()} keeps the stream the shape it has always had: every file announced
+     * before it moves, and the first file which cannot be moved ends the operation.
+     * </p>
+     */
+    private Signal<Location> transferring(Directory destination, Function<Option, Option> option,
+            Transfer.Mode mode) {
+        return Transfer.of(this).to(destination).mode(mode).classic().option(narrowed(option)).locations();
+    }
+
+    /** Applies this directory's own stripping on top of what the caller asked for. */
+    private Function<Option, Option> narrowed(Function<Option, Option> option) {
+        return strip ? o -> option.apply(o).strip() : option;
     }
 
     /**

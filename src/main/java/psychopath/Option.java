@@ -57,6 +57,15 @@ public class Option {
     boolean sync;
 
     /**
+     * The number of files a copy or move may transfer at once.
+     * <p>
+     * {@code 0}, the default, lets the engine choose from the storage it measured. {@code 1} keeps the
+     * classic one-file-after-another order.
+     * </p>
+     */
+    int parallel;
+
+    /**
      * Hide.
      */
     Option() {
@@ -160,6 +169,24 @@ public class Option {
      */
     public Option sync() {
         this.sync = true;
+        return this;
+    }
+
+    /**
+     * <p>
+     * Allow up to this many files to travel at once during a copy or move.
+     * </p>
+     * <p>
+     * Leaving it at {@code 0} lets the engine choose: a share which answers slowly gains from several
+     * files in flight, a local disk needs fewer. {@code 1} restores the classic order, where the next
+     * file starts when the one before it finished.
+     * </p>
+     *
+     * @param parallel A maximum number of concurrent files.
+     * @return
+     */
+    public Option parallel(int parallel) {
+        this.parallel = Math.max(0, parallel);
         return this;
     }
 
