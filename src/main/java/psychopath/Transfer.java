@@ -686,8 +686,9 @@ public final class Transfer {
                 Path base = entry.strip() == 0 ? from.getParent() : from;
                 Scan scan = new Scan(entry.to(), o, entry.fileSystem(), entry.strip());
                 // The walk maps a directory onto its own destination root without visiting that root,
-                // so it has to be asked for here or the first file would land nowhere.
-                directories.add(new Dir(null, scan.root));
+                // so it has to be asked for here or the first file would land nowhere. A planned route
+                // also has to be *finished* there: its source is the directory being moved.
+                directories.add(new Dir(entry.planned() ? from : null, scan.root));
                 if (!entry.planned() && entry.strip() > 0) {
                     // Stripping means the contents were asked for, so the emptied shell stays.
                     kept.add(from);

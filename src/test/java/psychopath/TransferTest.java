@@ -571,14 +571,17 @@ class TransferTest extends LocationTestHelper {
         Directory in = locateDirectory("In", $ -> {
             $.file("1", "one");
             $.file("2", "two");
+            $.dir("gap");
         });
         Directory out = locateDirectory("Out");
 
-        TransferReport report = Transfer.routes(new Transfer.Route(in, out.directory("renamed"))).move().run();
+        TransferReport report = Transfer.routes(new Transfer.Route(in, out.directory("renamed"))).move()
+                .keepEmptyDirectories().run();
 
         assert report.isComplete();
         assert out.file("renamed/1").isPresent();
         assert out.file("renamed/2").isPresent();
+        assert out.directory("renamed/gap").isPresent();
         assert in.isAbsent();
     }
 
