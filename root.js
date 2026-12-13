@@ -21,6 +21,16 @@ const root = {
 			"type": "Record"
 		},
 		{
+			"name": "Transfer.Unit",
+			"packageName": "psychopath",
+			"type": "Record"
+		},
+		{
+			"name": "Transfer.Unit.State",
+			"packageName": "psychopath",
+			"type": "Enum"
+		},
+		{
 			"name": "Transfer.Mode",
 			"packageName": "psychopath",
 			"type": "Enum"

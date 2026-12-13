@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8"/>
+		<meta content="width=device-width, initial-scale=1" name="viewport"/>
+		<meta content="Explains how to use Psychopath and its API. FileSystem utilities." name="description"/>
+		<link href="https://cdn.jsdelivr.net" rel="preconnect"/>
+		<link href="https://fonts.googleapis.com" rel="preconnect"/>
+		<link crossorigin="null" href="https://fonts.gstatic.com" rel="preconnect"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<title>Psychopath API</title>
+		<base href="../"/>
+		<script src="mimic.js" type="module"></script>
+		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
+		<link href="main.css" rel="stylesheet"/>
+	</head>
+	<body class="R">
+		<header class="J" date="2026-12-13">
+			<h1 class="K"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="L"><a href="api/main.html" id="API"><svg class="package">
+						<use href="main.svg#package"/>
+					</svg>
+				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
+						<use href="main.svg#activity"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath/discussions" id="Community" target="_blank"><svg class="user">
+						<use href="main.svg#user"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath" id="Repository" target="_blank"><svg class="github">
+						<use href="main.svg#github"/>
+					</svg>
+				</a></nav>
+			<div class="M"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+						<use href="main.svg#sun"/>
+					</svg><svg class="moon">
+						<use href="main.svg#moon"/>
+					</svg>
+				</a></div>
+		</header>
+		<nav class="T"></nav>
+		<article class="Q" id="Article">
+			<section class="v"><code class="y">psychopath</code>
+				<h2 class="Record o"><code class="Y">Transfer.Unit</code></h2>
+				<div class="x">
+					<ul class="E G">
+						<li><code><a aria-label="java.lang.Record 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Record.html">Record</a></code></li>
+					</ul>
+				</div><span class="A"><p>
+One file of a running transfer, as a watcher sees it: what it is, where it is going, how far it
+has got, and whether it is still going.
+</p>
+				</span></section>
+			<section class="v" id="Unit(psychopath.Location,java.nio.file.Path,long,long,psychopath.Transfer.Unit.State)">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">Unit</code><code class="i">(<code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">source</code>, <code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code><code class="parameterName">target</code>, <code>long</code><code class="parameterName">size</code>, <code>long</code><code class="parameterName">transferred</code>, <code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code><code class="parameterName">state</code>)</code></h2>
+				<table class="f">
+					<tr class="X">
+						<td><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">source</code></td>
+						<td></td>
+					</tr>
+					<tr class="X">
+						<td><code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code><code class="parameterName">target</code></td>
+						<td></td>
+					</tr>
+					<tr class="X">
+						<td><code>long</code><code class="parameterName">size</code></td>
+						<td></td>
+					</tr>
+					<tr class="X">
+						<td><code>long</code><code class="parameterName">transferred</code></td>
+						<td></td>
+					</tr>
+					<tr class="X">
+						<td><code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code><code class="parameterName">state</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="percent()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">percent</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>int</code></td>
+						<td><span><p>The share of this file which has landed. (0 ~ 100)</p></span></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="isMoving()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">isMoving</code><code class="i">()</code><i class="l"><code>boolean</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>boolean</code></td>
+						<td><span><code>true</code> while bytes are moving.</span></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="toString()">
+				<h2 class="W"><i class="OVERRIDE PUBLIC"></i><code class="Y">toString</code><code class="i">()</code><i class="l"><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="hashCode()">
+				<h2 class="W"><i class="FINAL"><i class="PUBLIC"></i></i><code class="Y">hashCode</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>int</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="equals(java.lang.Object)">
+				<h2 class="W"><i class="FINAL"><i class="PUBLIC"></i></i><code class="Y">equals</code><code class="i">(<code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code>)</code><i class="l"><code>boolean</code></i></h2>
+				<table class="f">
+					<tr class="X">
+						<td><code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code></td>
+						<td></td>
+					</tr>
+					<tr class="m">
+						<td><code>boolean</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="source()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">source</code><code class="i">()</code><i class="l"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="target()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">target</code><code class="i">()</code><i class="l"><code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="size()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">size</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>long</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="transferred()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">transferred</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>long</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="v" id="state()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">state</code><code class="i">()</code><i class="l"><code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+		</article>
+		<aside class="U">
+			<div class="k">
+				<h5 class="HB">Constructors</h5>
+				<ul>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#Unit(psychopath.Location,java.nio.file.Path,long,long,psychopath.Transfer.Unit.State)">Unit</a></code><code class="i">(<code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">source</code>, <code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code><code class="parameterName">target</code>, <code>long</code><code class="parameterName">size</code>, <code>long</code><code class="parameterName">transferred</code>, <code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code><code class="parameterName">state</code>)</code></li>
+				</ul>
+				<h5 class="HB">Methods</h5>
+				<ul>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#percent()">percent</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#isMoving()">isMoving</a></code><code class="i">()</code><i class="n"><code>boolean</code></i></li>
+					<li class="IB"><i class="OVERRIDE PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#toString()">toString</a></code><code class="i">()</code><i class="n"><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></i></li>
+					<li class="IB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Transfer.Unit.html#hashCode()">hashCode</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Transfer.Unit.html#equals(java.lang.Object)">equals</a></code><code class="i">(<code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code>)</code><i class="n"><code>boolean</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#source()">source</a></code><code class="i">()</code><i class="n"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#target()">target</a></code><code class="i">()</code><i class="n"><code><a aria-label="java.nio.file.Path 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Path.html">Path</a></code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#size()">size</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#transferred()">transferred</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.Unit.html#state()">state</a></code><code class="i">()</code><i class="n"><code><a aria-label="psychopath.Transfer.Unit.State" href="api/psychopath.Transfer.Unit.State.html">State</a></code></i></li>
+				</ul>
+			</div>
+		</aside>
+		<footer class="S">
+			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
+		</footer>
+	</body>
+	<script src="root.js"></script>
+	<script src="main.js" type="module"></script>
+</html>

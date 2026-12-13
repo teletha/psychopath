@@ -19,10 +19,10 @@
 		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
 		<link href="main.css" rel="stylesheet"/>
 	</head>
-	<body class="X">
-		<header class="Y" date="2026-12-13">
-			<h1 class="M"><a href="index.html"><code>Psychopath</code></a></h1>
-			<nav class="b"><a href="api/main.html" id="API"><svg class="package">
+	<body class="R">
+		<header class="J" date="2026-12-13">
+			<h1 class="K"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="L"><a href="api/main.html" id="API"><svg class="package">
 						<use href="main.svg#package"/>
 					</svg>
 				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
@@ -35,115 +35,127 @@
 						<use href="main.svg#github"/>
 					</svg>
 				</a></nav>
-			<div class="d"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+			<div class="M"><a aria-label="Change color scheme" id="theme"><svg class="sun">
 						<use href="main.svg#sun"/>
 					</svg><svg class="moon">
 						<use href="main.svg#moon"/>
 					</svg>
 				</a></div>
 		</header>
-		<nav class="a"></nav>
-		<article class="Z" id="Article">
-			<section class="KB"><code class="x">psychopath</code>
-				<h2 class="Class T"><code class="O">Progress</code></h2>
-				<div class="v"></div><span class="A"><p>You can get detailed progress information on the process.</p></span></section>
-			<section class="KB" id="totalFiles">
-				<h2 class="DB"><i class="FINAL"><i class="PUBLIC"></i></i><code class="O">totalFiles</code><i class="AB"><code class="return">int</code></i></h2><span class="A"><p>Total number of files to be processed</p></span></section>
-			<section class="KB" id="totalSize">
-				<h2 class="DB"><i class="FINAL"><i class="PUBLIC"></i></i><code class="O">totalSize</code><i class="AB"><code class="return">long</code></i></h2><span class="A"><p>Total data size (byte) to be processed</p></span></section>
-			<section class="KB" id="startingTime">
-				<h2 class="DB"><i class="FINAL"><i class="PUBLIC"></i></i><code class="O">startingTime</code><i class="AB"><code class="return">long</code></i></h2><span class="A"><p>The starting time. (nano)</p></span></section>
-			<section class="KB" id="location">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">location</code><i class="AB"><code class="return"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></h2><span class="A"><p>The current processing file.</p></span></section>
-			<section class="KB" id="completedFiles()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">completedFiles</code><code class="s">()</code><i class="AB"><code>int</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+		<nav class="T"></nav>
+		<article class="Q" id="Article">
+			<section class="v"><code class="y">psychopath</code>
+				<h2 class="Class o"><code class="Y">Progress</code></h2>
+				<div class="x"></div><span class="A"><p>You can get detailed progress information on the process.</p></span></section>
+			<section class="v" id="totalFiles">
+				<h2 class="W"><i class="FINAL"><i class="PUBLIC"></i></i><code class="Y">totalFiles</code><i class="l"><code class="return">int</code></i></h2><span class="A"><p>Total number of files to be processed</p></span></section>
+			<section class="v" id="totalSize">
+				<h2 class="W"><i class="FINAL"><i class="PUBLIC"></i></i><code class="Y">totalSize</code><i class="l"><code class="return">long</code></i></h2><span class="A"><p>Total data size (byte) to be processed</p></span></section>
+			<section class="v" id="startingTime">
+				<h2 class="W"><i class="FINAL"><i class="PUBLIC"></i></i><code class="Y">startingTime</code><i class="l"><code class="return">long</code></i></h2><span class="A"><p>The starting time. (nano)</p></span></section>
+			<section class="v" id="location">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">location</code><i class="l"><code class="return"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></h2><span class="A"><p>The current processing file.</p></span></section>
+			<section class="v" id="completedFiles()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">completedFiles</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>int</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the number of completed files.</p></span></section>
-			<section class="KB" id="completedSize()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">completedSize</code><code class="s">()</code><i class="AB"><code>long</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="completedSize()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">completedSize</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>long</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the data size (byte) of completed files, including the bytes already transferred
 for the files still in progress.</p></span></section>
-			<section class="KB" id="remainingFiles()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">remainingFiles</code><code class="s">()</code><i class="AB"><code>int</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="inflightFiles()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">inflightFiles</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
+						<td><code>int</code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Calculate the number of files which are being processed at the moment.</p><p>
+These are files counted neither as completed nor as remaining: a transfer of three large files
+shows <code>3</code> here while <code>completedFiles()</code> is still <code>0</code>.
+</p></span></section>
+			<section class="v" id="remainingFiles()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">remainingFiles</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>int</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the number of remaining files.</p></span></section>
-			<section class="KB" id="remainingSize()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">remainingSize</code><code class="s">()</code><i class="AB"><code>long</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="remainingSize()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">remainingSize</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>long</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the data size (byte) of remaining files.</p></span></section>
-			<section class="KB" id="rateByFiles()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">rateByFiles</code><code class="s">()</code><i class="AB"><code>int</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="rateByFiles()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">rateByFiles</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>int</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the progress rate by number of files. (0 ~ 100)</p></span></section>
-			<section class="KB" id="rateBySize()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">rateBySize</code><code class="s">()</code><i class="AB"><code>int</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="rateBySize()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">rateBySize</code><code class="i">()</code><i class="l"><code>int</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>int</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Calculate the progress rate by data size. (0 ~ 100)</p></span></section>
-			<section class="KB" id="elapsedTime()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">elapsedTime</code><code class="s">()</code><i class="AB"><code>long</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="elapsedTime()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">elapsedTime</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>long</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Estimate the elapsed time of the current processing.</p></span></section>
-			<section class="KB" id="remainingTime()">
-				<h2 class="DB"><i class="PUBLIC"></i><code class="O">remainingTime</code><code class="s">()</code><i class="AB"><code>long</code></i></h2>
-				<table class="CB">
-					<tr class="l">
+			<section class="v" id="remainingTime()">
+				<h2 class="W"><i class="PUBLIC"></i><code class="Y">remainingTime</code><code class="i">()</code><i class="l"><code>long</code></i></h2>
+				<table class="f">
+					<tr class="m">
 						<td><code>long</code></td>
 						<td></td>
 					</tr>
 				</table><span class="A"><p>Estimate the remaining time of the current processing.</p></span></section>
 		</article>
-		<aside class="V">
-			<div class="n">
-				<h5 class="Q">Fields</h5>
+		<aside class="U">
+			<div class="k">
+				<h5 class="HB">Fields</h5>
 				<ul>
-					<li class="EB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#totalFiles">totalFiles</a></code><i class="u"><code class="return">int</code></i></li>
-					<li class="EB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#totalSize">totalSize</a></code><i class="u"><code class="return">long</code></i></li>
-					<li class="EB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#startingTime">startingTime</a></code><i class="u"><code class="return">long</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#location">location</a></code><i class="u"><code class="return"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></li>
+					<li class="IB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#totalFiles">totalFiles</a></code><i class="n"><code class="return">int</code></i></li>
+					<li class="IB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#totalSize">totalSize</a></code><i class="n"><code class="return">long</code></i></li>
+					<li class="IB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.Progress.html#startingTime">startingTime</a></code><i class="n"><code class="return">long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#location">location</a></code><i class="n"><code class="return"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></i></li>
 				</ul>
-				<h5 class="Q">Methods</h5>
+				<h5 class="HB">Methods</h5>
 				<ul>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#completedFiles()">completedFiles</a></code><code class="s">()</code><i class="u"><code>int</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#completedSize()">completedSize</a></code><code class="s">()</code><i class="u"><code>long</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingFiles()">remainingFiles</a></code><code class="s">()</code><i class="u"><code>int</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingSize()">remainingSize</a></code><code class="s">()</code><i class="u"><code>long</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#rateByFiles()">rateByFiles</a></code><code class="s">()</code><i class="u"><code>int</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#rateBySize()">rateBySize</a></code><code class="s">()</code><i class="u"><code>int</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#elapsedTime()">elapsedTime</a></code><code class="s">()</code><i class="u"><code>long</code></i></li>
-					<li class="EB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingTime()">remainingTime</a></code><code class="s">()</code><i class="u"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#completedFiles()">completedFiles</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#completedSize()">completedSize</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#inflightFiles()">inflightFiles</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingFiles()">remainingFiles</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingSize()">remainingSize</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#rateByFiles()">rateByFiles</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#rateBySize()">rateBySize</a></code><code class="i">()</code><i class="n"><code>int</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#elapsedTime()">elapsedTime</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
+					<li class="IB"><i class="PUBLIC"></i><code><a href="api/psychopath.Progress.html#remainingTime()">remainingTime</a></code><code class="i">()</code><i class="n"><code>long</code></i></li>
 				</ul>
 			</div>
 		</aside>
-		<footer class="L">
+		<footer class="S">
 			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
 		</footer>
 	</body>

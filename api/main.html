@@ -19,10 +19,10 @@
 		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
 		<link href="main.css" rel="stylesheet"/>
 	</head>
-	<body class="X">
-		<header class="Y" date="2026-12-13">
-			<h1 class="M"><a href="index.html"><code>Psychopath</code></a></h1>
-			<nav class="b"><a href="api/main.html" id="API"><svg class="package">
+	<body class="R">
+		<header class="J" date="2026-12-13">
+			<h1 class="K"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="L"><a href="api/main.html" id="API"><svg class="package">
 						<use href="main.svg#package"/>
 					</svg>
 				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
@@ -35,16 +35,16 @@
 						<use href="main.svg#github"/>
 					</svg>
 				</a></nav>
-			<div class="d"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+			<div class="M"><a aria-label="Change color scheme" id="theme"><svg class="sun">
 						<use href="main.svg#sun"/>
 					</svg><svg class="moon">
 						<use href="main.svg#moon"/>
 					</svg>
 				</a></div>
 		</header>
-		<nav class="a"></nav>
-		<article class="Z" id="Article">
-			<div class="KB">
+		<nav class="T"></nav>
+		<article class="Q" id="Article">
+			<div class="v">
 				<section class="A">
 					<h2>Psychopath API Overview</h2>
 					<p>This page provides a concise overview of the available APIs, including their purpose, key functionalities, and usage patterns. It serves as a starting point for developers to understand how to integrate and interact with the system effectively.</p>
@@ -97,6 +97,10 @@ rather than around a single Files#copy call.
 						<h4>🛠️ Enum</h4>
 						<table>
 							<tr>
+								<td><code><a href="api/psychopath.Transfer.Unit.State.html">Transfer.Unit.State</a></code></td>
+								<td>Whether a file is waiting, moving, or settled and how.</td>
+							</tr>
+							<tr>
 								<td><code><a href="api/psychopath.Transfer.Mode.html">Transfer.Mode</a></code></td>
 								<td>Whether the originals stay behind.</td>
 							</tr>
@@ -108,6 +112,13 @@ rather than around a single Files#copy call.
 							<tr>
 								<td><code><a href="api/psychopath.Transfer.Route.html">Transfer.Route</a></code></td>
 								<td>One source and the exact place it becomes, which is what a plan with renames produces.</td>
+							</tr>
+							<tr>
+								<td><code><a href="api/psychopath.Transfer.Unit.html">Transfer.Unit</a></code></td>
+								<td>
+One file of a running transfer, as a watcher sees it: what it is, where it is going, how far it
+has got, and whether it is still going.
+</td>
 							</tr>
 							<tr>
 								<td><code><a href="api/psychopath.TransferReport.html">TransferReport</a></code></td>
@@ -122,8 +133,8 @@ pieces:
 				</section>
 			</div>
 		</article>
-		<aside class="V"></aside>
-		<footer class="L">
+		<aside class="U"></aside>
+		<footer class="S">
 			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
 		</footer>
 	</body>
