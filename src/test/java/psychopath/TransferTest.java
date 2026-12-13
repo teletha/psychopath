@@ -390,6 +390,26 @@ class TransferTest extends LocationTestHelper {
         assert bytes(out) > 1024 * 1024;
     }
 
+    /** A caller who wants to say "counting" during a long walk hears the running total here. */
+    @Test
+    void measuringAnnouncesWhatItHasFound() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 50; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        List<Integer> found = new ArrayList();
+
+        TransferReport report = Transfer.of(in).to(out).measuring(found::add).run();
+
+        assert report.isComplete();
+        assert found.get(found.size() - 1) == 50;
+        for (int index = 1; index < found.size(); index++) {
+            assert found.get(index - 1) <= found.get(index) : "a count must not fall : " + found;
+        }
+    }
+
     @Test
     void aTransferOfNothingIsANoop() {
         Directory in = locateDirectory("In");

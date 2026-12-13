@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
 import kiss.I;
@@ -142,6 +143,9 @@ public final class Transfer {
     /** Buffers one pipelined file keeps in flight. */
     private static final int PIPELINE_DEPTH = 4;
 
+    /** How often a measuring transfer reports what it has found so far. (nano) */
+    private static final long MEASURE_INTERVAL = 100L * 1000 * 1000;
+
     /** The shortest gap between two byte-level progress events. (nano) */
     private static final long REPORT_INTERVAL = 50L * 1000 * 1000;
 
@@ -193,6 +197,27 @@ public final class Transfer {
 
     /** A caller's reason to stop, checked between files and chunks. */
     private BooleanSupplier stopWhen = () -> false;
+
+    /** Told how many files the measurement has found, while the tree is still being walked. */
+    private IntConsumer measuring = found -> {
+    };
+
+    /**
+     * <p>
+     * Hears from the measurement while it walks, with the number of files found so far. Totals arrive
+     * in the first {@link Progress} event, which is after the walk, so a caller who wants to say
+     * &ldquo;counting&hellip;&rdquo; during a walk over a large tree asks here.
+     * </p>
+     *
+     * @param measuring A sink for the number of files found.
+     * @return
+     */
+    public Transfer measuring(IntConsumer measuring) {
+        this.measuring = measuring == null ? found -> {
+        } : measuring;
+
+        return this;
+    }
 
     /** Bytes which have landed so far, used to judge whether more workers help. */
     private final AtomicLong arrived = new AtomicLong();
@@ -710,12 +735,27 @@ public final class Transfer {
         items.sort(Comparator.comparingLong((Item item) -> item.size()).reversed()
                 .thenComparing(item -> item.from().toString()));
         directories.sort(Comparator.comparingInt(dir -> dir.to().getNameCount()));
+        measuring.accept(items.size());
 
         return new Work(List.copyOf(directories), List.copyOf(items), bytes[0], Set.copyOf(kept));
     }
 
+    /**
+     * Passes the running count of found files along, often enough for a label to climb and rarely
+     * enough that a share's slow walk is not slowed by the telling.
+     */
+    private void count(int found, long[] tick) {
+        long now = System.nanoTime();
+        if (now - tick[0] < MEASURE_INTERVAL) {
+            return;
+        }
+        tick[0] = now;
+        measuring.accept(found);
+    }
+
     private void measure(Path source, Path base, Scan scan, Option o, List<Dir> directories, List<Item> items,
             long[] bytes) {
+        long[] tick = new long[1];
         try {
             Files.walkFileTree(source, Set.of(), o.depth, new SimpleFileVisitor<Path>() {
                 @Override
@@ -738,6 +778,7 @@ public final class Transfer {
                         long size = attrs.size();
                         items.add(new Item(Locator.file(path), path, scan.locate(relative), size, attrs.lastModifiedTime()));
                         bytes[0] += size;
+                        count(items.size(), tick);
                     }
                     return FileVisitResult.CONTINUE;
                 }
