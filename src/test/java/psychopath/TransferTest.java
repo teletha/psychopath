@@ -1,0 +1,512 @@
+/*
+ * Copyright (C) 2026 The PSYCHOPATH Development Team
+ *
+ * Licensed under the MIT License (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *          https://opensource.org/licenses/MIT
+ */
+package psychopath;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests for {@link Transfer}, the measured and byte-reporting copy and move engine.
+ */
+class TransferTest extends LocationTestHelper {
+
+    /**
+     * A snapshot of a {@link Progress} event, taken as it arrives. The tracked operations publish one
+     * reused {@link Progress} (see {@code trackCopyingTo}), so a test which kept the object would read
+     * the final state several times instead of the history.
+     */
+    private record Mark(int files, long done, long total, long remaining) {
+    }
+
+    private List<Mark> marks(Transfer transfer) {
+        List<Mark> marks = new ArrayList();
+        transfer.progress().to(progress -> marks.add(new Mark(progress.completedFiles(), progress.completedSize(),
+                progress.totalSize, progress.remainingSize())));
+
+        return marks;
+    }
+
+    /** The bytes a directory holds, which is the number the engine promised to move. */
+    private long bytes(Directory directory) {
+        long[] total = new long[1];
+        directory.walkFile().to(file -> total[0] += file.size());
+
+        return total[0];
+    }
+
+    /** Every reported progress must be at least as far along as the one before it. */
+    private void assertMonotonic(List<Mark> marks) {
+        for (int index = 1; index < marks.size(); index++) {
+            assert marks.get(index - 1).done() <= marks.get(index).done() : "progress went back : " + marks;
+        }
+    }
+
+    @Test
+    void copyFilesIntoDirectory() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "content of 1");
+            $.file("2", "content of 2");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 2;
+        assert out.file("In/1").text().trim().equals("content of 1");
+        assert out.file("In/2").isPresent();
+        assert in.file("1").isPresent();
+    }
+
+    @Test
+    void totalsAreKnownBeforeTheFirstByte() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "content of 1");
+            $.file("2", "content of 2");
+            $.file("3", "content of 3");
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+
+        List<Mark> marks = marks(Transfer.of(in).to(out));
+
+        assert marks.get(0).total() == total;
+        assert marks.get(0).files() == 0;
+        assert marks.get(0).done() == 0;
+        assert marks.get(0).remaining() == total;
+
+        Mark last = marks.get(marks.size() - 1);
+        assert last.files() == 3;
+        assert last.done() == total;
+        assert last.remaining() == 0;
+    }
+
+    @Test
+    void progressAdvancesWhileOneBigFileMoves() {
+        int size = 5 * 1024 * 1024;
+        Directory in = locateDirectory("In", $ -> {
+            $.file("big", "x".repeat(size));
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+
+        List<Mark> marks = marks(Transfer.of(in).to(out));
+
+        assert marks.size() > 2 : "a 5 MB file should be reported as it moves, but " + marks;
+        assertMonotonic(marks);
+        assert marks.get(marks.size() - 1).done() == total;
+        assert out.file("In/big").size() == total;
+    }
+
+    @Test
+    void parallelCopyMovesEveryFile() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 40; index++) {
+                int number = index;
+                $.file("file" + number, "value " + number);
+                $.dir("sub" + number, () -> {
+                    $.file("nested", "nested " + number);
+                });
+            }
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).parallel(8).adaptive(false).run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 80;
+        assert out.file("In/file39").text().trim().equals("value 39");
+        assert out.file("In/sub39/nested").text().trim().equals("nested 39");
+        assert bytes(out) == bytes(in);
+    }
+
+    @Test
+    void parallelCopyReportsEveryFileOnce() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 25; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).parallel(6).adaptive(false));
+
+        assert marks.get(marks.size() - 1).files() == 25;
+        assert marks.get(marks.size() - 1).done() == marks.get(0).total();
+        assertMonotonic(marks);
+    }
+
+    @Test
+    void moveRemovesTheSourceTree() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.dir("sub", () -> {
+                $.file("2", "two");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().run();
+
+        assert report.isComplete();
+        assert out.file("In/1").isPresent();
+        assert out.file("In/sub/2").isPresent();
+        assert in.isAbsent();
+    }
+
+    @Test
+    void theWholeTreeMovesByRenamingOnce() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.file("2", "two");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().run();
+
+        // A rename of the directory is instant, so measuring it file by file would be a waste.
+        assert report.transferred().size() == 1;
+        assert out.directory("In").isPresent();
+        assert in.isAbsent();
+    }
+
+    @Test
+    void aNarrowedMoveIsNotRenamedAsATree() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep", "keep");
+            $.file("drop", "drop");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().option(o -> o.glob("**/keep")).run();
+
+        assert report.transferred().size() == 1;
+        assert out.file("In/keep").isPresent();
+        assert in.file("drop").isPresent();
+    }
+
+    @Test
+    void skipExistingLeavesTheDestinationAlone() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "new");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("1", "old");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.skipExisting()).run();
+
+        assert report.skipped().size() == 1;
+        assert report.transferred().isEmpty();
+        assert out.file("In/1").text().trim().equals("old");
+    }
+
+    @Test
+    void replaceExistingOverwritesTheDestination() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "new");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("1", "old");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.replaceExisting()).run();
+
+        assert report.transferred().size() == 1;
+        assert out.file("In/1").text().trim().equals("new");
+    }
+
+    @Test
+    void anEmptyDirectoryIsDroppedLikeTheClassicOperations() {
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("empty");
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+
+        Transfer.of(in).to(out).run();
+
+        assert out.file("In/1").isPresent();
+        assert out.directory("In/empty").isAbsent();
+    }
+
+    @Test
+    void keepingEmptyDirectoriesPreservesTheTree() {
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("empty", () -> {
+                $.dir("nested");
+            });
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).keepEmptyDirectories().run();
+
+        assert report.isComplete();
+        assert out.directory("In/empty/nested").isPresent();
+        assert out.file("In/1").isPresent();
+    }
+
+    @Test
+    void aMovedAwayDirectoryIsNotLeftBehind() {
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("sub", () -> {
+                $.file("1", "one");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        Transfer.of(in).to(out).move().option(o -> o.glob("**/1")).run();
+
+        assert out.file("In/sub/1").isPresent();
+        assert in.isAbsent();
+    }
+
+    @Test
+    void patternsSelectTheFiles() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep.png", "png");
+            $.file("drop.jpg", "jpg");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.glob("**/*.png")).run();
+
+        assert report.transferred().size() == 1;
+        assert out.file("In/keep.png").isPresent();
+        assert out.file("In/drop.jpg").isAbsent();
+    }
+
+    @Test
+    void stripAllocatesWithoutTheDepartureName() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+
+        Transfer.of(in).to(out).option(o -> o.strip()).run();
+
+        assert out.file("1").isPresent();
+        assert out.directory("In").isAbsent();
+    }
+
+    @Test
+    void allocateInPlacesTheFilesUnderARelativePath() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+
+        Transfer.of(in).to(out).option(o -> o.allocateIn("deep")).run();
+
+        assert out.file("deep/In/1").isPresent();
+    }
+
+    @Test
+    void syncRemovesWhatTheSourceDoesNotHave() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep", "keep");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("keep", "old");
+                $.file("stale", "stale");
+            });
+        });
+
+        Transfer.of(in).to(out).move().option(o -> o.sync()).run();
+
+        assert out.file("In/keep").isPresent();
+        assert out.file("In/stale").isAbsent();
+    }
+
+    @Test
+    void aSingleFileMovesIntoADirectory() {
+        File in = locateFile("file", "value");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().run();
+
+        assert report.isComplete();
+        assert out.file("file").text().trim().equals("value");
+        assert in.isAbsent();
+    }
+
+    @Test
+    void cancellingStopsTheTransferAndKeepsWhatArrived() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 20; index++) {
+                $.file("file" + index, "x".repeat(1024 * 1024));
+            }
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+        Transfer transfer = Transfer.of(in).to(out).parallel(2).adaptive(false);
+
+        List<Mark> marks = new ArrayList();
+        transfer.progress().to(progress -> {
+            marks.add(new Mark(progress.completedFiles(), progress.completedSize(), progress.totalSize,
+                    progress.remainingSize()));
+            if (marks.size() == 2) {
+                transfer.cancel();
+            }
+        });
+        long arrived = bytes(out);
+
+        assert transfer.isCancelled();
+        assert marks.get(0).total() == total;
+        assertMonotonic(marks);
+        assert arrived < total : "the transfer should not have finished";
+        assert arrived >= marks.get(marks.size() - 1).done();
+        assert out.walkFile().toCollection(new ArrayList<File>()).size() < 20;
+    }
+
+    @Test
+    void aTransferOfNothingIsANoop() {
+        Directory in = locateDirectory("In");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).run();
+
+        assert report.isComplete();
+        assert report.transferred().isEmpty();
+    }
+
+    @Test
+    void anAbsentSourceIsIgnored() {
+        Directory in = locateAbsentDirectory("In");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).run();
+
+        assert report.transferred().isEmpty();
+        assert report.failed().isEmpty();
+    }
+
+    @Test
+    void copyingToAnAbsentDirectoryCreatesIt() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        Directory out = locateAbsentDirectory("absent/deep/Out");
+
+        TransferReport report = Transfer.of(in).to(out).run();
+
+        assert report.isComplete();
+        assert out.file("In/1").isPresent();
+    }
+
+    /**
+     * The engine must not change where a byte lands: a copy it makes is the copy the classic
+     * operations would have made.
+     */
+    @Test
+    void theEngineCopiesWhatTheClassicOperationsCopy() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+            $.dir("deep", () -> {
+                $.file("c", "gamma");
+                $.dir("deeper", () -> {
+                    $.file("d", "delta");
+                });
+            });
+        });
+        Directory byHand = locateDirectory("ByHand");
+        Directory byEngine = locateDirectory("ByEngine");
+
+        in.copyTo(byHand, o -> o.glob("**").strip());
+        Transfer.of(in).to(byEngine).option(o -> o.glob("**").strip()).parallel(4).adaptive(false).run();
+
+        assert match(byEngine, $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+            $.dir("deep", () -> {
+                $.file("c", "gamma");
+                $.dir("deeper", () -> {
+                    $.file("d", "delta");
+                });
+            });
+        });
+        assert bytes(byHand) == bytes(byEngine);
+    }
+
+    /** A move by the engine leaves the same tree behind as a move by {@code Files.walkFileTree}. */
+    @Test
+    void theEngineMovesWhatTheClassicOperationsMove() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "alpha");
+            $.dir("deep", () -> {
+                $.file("c", "gamma");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().parallel(4).adaptive(false).run();
+
+        assert report.isComplete();
+        assert match(out, $ -> {
+            $.dir("In", () -> {
+                $.file("a", "alpha");
+                $.dir("deep", () -> {
+                    $.file("c", "gamma");
+                });
+            });
+        });
+        assert in.isAbsent();
+    }
+
+    @Test
+    void severalSourcesTravelTogether() {
+        Directory one = locateDirectory("One", $ -> {
+            $.file("a", "alpha");
+        });
+        Directory two = locateDirectory("Two", $ -> {
+            $.file("b", "beta");
+            $.dir("nested", () -> {
+                $.file("c", "gamma");
+            });
+        });
+        File three = locateFile("Three", "extra");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(one, two, three).to(out).parallel(4).adaptive(false).run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 4;
+        assert out.file("One/a").isPresent();
+        assert out.file("Two/nested/c").isPresent();
+        assert out.file("Three").isPresent();
+    }
+
+    @Test
+    void aMoveOfSeveralSourcesEmitsEveryFile() {
+        Directory one = locateDirectory("One", $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+        });
+        File two = locateFile("Two", "extra");
+        Directory out = locateDirectory("Out");
+
+        List<Mark> marks = marks(Transfer.of(one, two).to(out).move());
+
+        assert marks.get(0).files() == 0;
+        assert marks.get(marks.size() - 1).files() == 3;
+        assert marks.get(marks.size() - 1).done() == marks.get(0).total();
+        assert one.isAbsent();
+        assert two.isAbsent();
+    }
+}

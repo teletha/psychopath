@@ -26,6 +26,9 @@ public class Progress {
     /** Processed data size (byte) */
     private long completedSize;
 
+    /** Bytes already transferred for the files which are not completed yet. */
+    private long inflightSize;
+
     /** The starting time. (nano) */
     public final long startingTime = System.nanoTime();
 
@@ -63,6 +66,44 @@ public class Progress {
     }
 
     /**
+     * <p>
+     * Update progress with an already measured size.
+     * </p>
+     * <p>
+     * A moving file is gone by the time it is reported, so the transfer engine measures the tree
+     * upfront and supplies the number instead of re-reading the (deleted) source.
+     * </p>
+     *
+     * @param file A processed {@link Location}.
+     * @param size A transferred data size of the file. (byte)
+     * @return
+     */
+    Progress update(Location file, long size) {
+        location = file;
+        long current = Math.max(0, size);
+        completedFiles++;
+        completedSize += current;
+        // The partial bytes counted for this file become part of the completed total.
+        inflightSize = Math.max(0, inflightSize - current);
+        this.size = current;
+
+        return this;
+    }
+
+    /**
+     * Set the amount of bytes transferred for the files which are still in progress. It keeps the
+     * reported progress monotonic without counting a file twice when it finishes.
+     *
+     * @param bytes A total of partial transfers. (byte)
+     * @return
+     */
+    Progress inflight(long bytes) {
+        inflightSize = Math.max(0, bytes);
+
+        return this;
+    }
+
+    /**
      * Calculate the number of completed files.
      * 
      * @return
@@ -72,12 +113,13 @@ public class Progress {
     }
 
     /**
-     * Calculate the data size (byte) of completed files.
+     * Calculate the data size (byte) of completed files, including the bytes already transferred
+     * for the files still in progress.
      * 
      * @return
      */
     public long completedSize() {
-        return completedSize;
+        return completedSize + inflightSize;
     }
 
     /**
@@ -95,7 +137,7 @@ public class Progress {
      * @return
      */
     public long remainingSize() {
-        return totalSize - completedSize;
+        return Math.max(0, totalSize - completedSize());
     }
 
     /**
@@ -113,7 +155,8 @@ public class Progress {
      * @return
      */
     public int rateBySize() {
-        return totalSize == 0 ? 100 : Math.round(completedSize * 100 / totalSize);
+        // The division stays whole, so a rate is a step rather than a flicker.
+        return totalSize == 0 ? 100 : (int) Math.min(100, completedSize() * 100 / totalSize);
     }
 
     /**
@@ -131,6 +174,8 @@ public class Progress {
      * @return
      */
     public long remainingTime() {
-        return completedSize == 0 ? 0 : elapsedTime() * remainingSize() / completedSize;
+        long done = completedSize();
+
+        return done == 0 ? 0 : elapsedTime() * remainingSize() / done;
     }
 }
