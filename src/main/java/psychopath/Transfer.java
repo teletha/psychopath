@@ -686,8 +686,11 @@ public final class Transfer {
         for (Route route : routes) {
             Location source = route.source();
             Location target = route.target();
+            // A mounted archive root is copied by its contents, the same way the classic operations
+            // have always copied it, whoever asks.
+            int strip = Math.max(o.strip, source instanceof Directory directory && directory.stripping() ? 1 : 0);
             if (target == null) {
-                entries.add(new Entry(source.path, root, false, o.strip, source.path.getFileSystem()));
+                entries.add(new Entry(source.path, root, false, strip, source.path.getFileSystem()));
             } else {
                 entries.add(new Entry(source.path, target.path, true, 1, source.path.getFileSystem()));
             }
@@ -704,8 +707,9 @@ public final class Transfer {
         List<Path> bases = new ArrayList();
         for (Entry entry : entries) {
             Path from = entry.from();
+            Path parent = from.getParent();
             if (Files.exists(from)) {
-                bases.add(entry.strip() == 0 ? from.getParent() : from);
+                bases.add(entry.strip() == 0 && parent != null ? parent : from);
             }
         }
         Scan scan = new Scan(root, o, FileSystems.getDefault(), o.strip);
@@ -763,9 +767,14 @@ public final class Transfer {
             if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
             }
+            // A mounted archive root and a drive root have no name of their own, so there is no tree
+            // named after them to move: their contents go file by file.
+            Path name = from.getFileName();
+            if (name == null) {
+                return List.of();
+            }
             // A planned route already names where the tree lands; otherwise the departure name is kept.
-            Path to = entry.planned() ? entry.to() : (entry.strip() == 0 ? entry.to().resolve(from.getFileName()
-                    .toString()) : null);
+            Path to = entry.planned() ? entry.to() : (entry.strip() == 0 ? entry.to().resolve(name.toString()) : null);
             if (to == null || same(from, to) || same(from, entry.to()) || Files.exists(to) || !Volumes.renameable(from,
                     to)) {
                 return List.of();
@@ -817,8 +826,10 @@ public final class Transfer {
         for (Entry entry : entries) {
             Path from = entry.from();
             if (Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
-                // The classic copy and move keep the departure name, which the base path encodes.
-                Path base = entry.strip() == 0 ? from.getParent() : from;
+                // The classic copy and move keep the departure name, which the base path encodes. A
+                // filesystem root - an archive's inside, a drive letter - has no parent to take it from.
+                Path parent = from.getParent();
+                Path base = entry.strip() == 0 && parent != null ? parent : from;
                 Scan scan = new Scan(entry.to(), o, entry.fileSystem(), entry.strip());
                 // The walk maps a directory onto its own destination root without visiting that root,
                 // so it has to be asked for here or the first file would land nowhere. Where the source

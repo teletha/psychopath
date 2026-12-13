@@ -289,6 +289,11 @@ public class Directory extends Location<Directory> {
         return Transfer.of(this).to(destination).mode(mode).classic().option(narrowed(option)).locations();
     }
 
+    /** Whether this directory's own name is dropped when it is copied, which is true of an archive root. */
+    boolean stripping() {
+        return strip;
+    }
+
     /** Applies this directory's own stripping on top of what the caller asked for. */
     private Function<Option, Option> narrowed(Function<Option, Option> option) {
         return strip ? o -> option.apply(o).strip() : option;
