@@ -90,6 +90,12 @@ class TransferBenchmarkTest {
             return;
         }
         delete(scratch);
+        // The benchmark only ever adds its own folders, so an empty target is left as it was found.
+        try (var empty = Files.list(target)) {
+            if (empty.findAny().isEmpty()) {
+                Files.delete(target);
+            }
+        }
         Path report = Path.of(System.getProperty("psychopath.bench.report",
                 "target/psychopath-transfer-benchmark.txt"));
         Files.createDirectories(report.getParent());
