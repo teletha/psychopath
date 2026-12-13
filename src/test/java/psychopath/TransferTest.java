@@ -28,13 +28,13 @@ class TransferTest extends LocationTestHelper {
      * reused {@link Progress} (see {@code trackCopyingTo}), so a test which kept the object would read
      * the final state several times instead of the history.
      */
-    private record Mark(int files, long done, long total, long remaining, String name) {
+    private record Mark(int files, long done, long total, long remaining, String name, int inflight) {
     }
 
     private List<Mark> marks(Transfer transfer) {
         List<Mark> marks = new ArrayList();
         transfer.progress().to(progress -> marks.add(new Mark(progress.completedFiles(), progress.completedSize(),
-                progress.totalSize, progress.remainingSize(), name(progress))));
+                progress.totalSize, progress.remainingSize(), name(progress), progress.inflightFiles())));
 
         return marks;
     }
@@ -404,7 +404,7 @@ class TransferTest extends LocationTestHelper {
         List<Mark> marks = new ArrayList();
         transfer.progress().to(progress -> {
             marks.add(new Mark(progress.completedFiles(), progress.completedSize(), progress.totalSize,
-                    progress.remainingSize(), name(progress)));
+                    progress.remainingSize(), name(progress), progress.inflightFiles()));
             if (marks.size() == 2) {
                 transfer.cancel();
             }
@@ -548,7 +548,28 @@ class TransferTest extends LocationTestHelper {
         assert marks.size() > 1 : "the transfer should have been watched as it went : " + marks;
         assert marks.stream().skip(1).anyMatch(mark -> mark.name() != null && mark.files() == 0)
                 : "a name should arrive before the file finishes : " + marks;
+        // The bar can say something is happening even while nothing has finished.
+        assert marks.stream().anyMatch(mark -> mark.inflight() == 1 && mark.files() == 0) : marks;
         assert marks.get(marks.size() - 1).name().equals("big.bin");
+        assert marks.get(marks.size() - 1).inflight() == 0;
+    }
+
+    /** Several files at once are counted as in progress, which is what a moving bar needs to say. */
+    @Test
+    void filesInFlightAreCounted() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 6; index++) {
+                $.file("file" + index, "x".repeat(1024 * 1024));
+            }
+        });
+        Directory out = locateDirectory("Out");
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).parallel(4).adaptive(false));
+
+        assert marks.stream().anyMatch(mark -> mark.inflight() > 1) : "four at once should show : " + marks;
+        assert marks.stream().allMatch(mark -> mark.inflight() + mark.files() <= mark.total()) : marks;
+        assert marks.get(marks.size() - 1).inflight() == 0;
+        assert marks.get(marks.size() - 1).files() == 6;
     }
 
     @Test

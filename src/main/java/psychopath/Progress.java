@@ -29,6 +29,9 @@ public class Progress {
     /** Bytes already transferred for the files which are not completed yet. */
     private long inflightSize;
 
+    /** Files taken up and not settled yet. */
+    private int inflightCount;
+
     /** The starting time. (nano) */
     public final long startingTime = System.nanoTime();
 
@@ -113,6 +116,19 @@ public class Progress {
     }
 
     /**
+     * Set the number of files which have been taken up and not settled yet, so a bar which is clearly
+     * moving can say what is in it even before the first file finishes.
+     *
+     * @param files A number of files in progress.
+     * @return
+     */
+    Progress inflightFiles(int files) {
+        inflightCount = Math.max(0, files);
+
+        return this;
+    }
+
+    /**
      * Calculate the data size (byte) of completed files, including the bytes already transferred
      * for the files still in progress.
      * 
@@ -120,6 +136,19 @@ public class Progress {
      */
     public long completedSize() {
         return completedSize + inflightSize;
+    }
+
+    /**
+     * Calculate the number of files which are being processed at the moment.
+     * <p>
+     * These are files counted neither as completed nor as remaining: a transfer of three large files
+     * shows {@code 3} here while {@code completedFiles()} is still {@code 0}.
+     * </p>
+     *
+     * @return
+     */
+    public int inflightFiles() {
+        return inflightCount;
     }
 
     /**

@@ -851,6 +851,7 @@ public final class Transfer {
                 return null;
             }
             moved.add(Locator.directory(tree.from()));
+            progress.location = Locator.directory(tree.from());
             publisher.accept(progress);
         }
 
@@ -1424,6 +1425,8 @@ public final class Transfer {
 
         private long inFlight;
 
+        private int inFlightFiles;
+
         private int finished;
 
         private long lastPublish;
@@ -1446,7 +1449,9 @@ public final class Transfer {
         boolean accept(Object event) {
             if (event instanceof Start start) {
                 // The name changes what the bar means, so it is worth telling about at once.
+                inFlightFiles++;
                 progress.location = start.item().source();
+                progress.inflightFiles(inFlightFiles);
                 publish();
                 lastPublish = System.nanoTime();
 
@@ -1476,6 +1481,8 @@ public final class Transfer {
             }
             if (event instanceof Outcome outcome) {
                 finished++;
+                inFlightFiles = Math.max(0, inFlightFiles - 1);
+                progress.inflightFiles(inFlightFiles);
                 long partial = landed.getOrDefault(outcome.item(), 0L);
                 landed.remove(outcome.item());
                 inFlight = Math.max(0, inFlight - partial);
@@ -1497,6 +1504,8 @@ public final class Transfer {
         }
 
         void finish() {
+            inFlightFiles = 0;
+            progress.inflightFiles(0);
             progress.inflight(0);
         }
     }
