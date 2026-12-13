@@ -149,6 +149,28 @@ class LegacyTransferTest extends LocationTestHelper {
         assert in.isDirectory();
     }
 
+    /** A transfer of one file at a time should not need a thread of its own to do it. */
+    @Test
+    void oneWorkerMeansTheCallingThread() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 8; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        String caller = Thread.currentThread().getName();
+        List<String> threads = new ArrayList();
+
+        Transfer.of(in).to(out).parallel(1).adaptive(false).progress()
+                .to(progress -> {
+                    threads.add(Thread.currentThread().getName());
+                });
+
+        assert !threads.isEmpty();
+        assert threads.stream().allMatch(caller::equals) : "no pool was needed : " + threads;
+        assert out.walkFile().toCollection(new ArrayList<File>()).size() == 8;
+    }
+
     @Test
     void copyAndMoveReachTheSameResultAsEachOther() {
         Directory copied = tree("In");

@@ -607,32 +607,27 @@ public final class Transfer {
         int workers = workers(items, o);
         Map<Location, Throwable> failed = new LinkedHashMap();
         AtomicReference<Throwable> fatal = new AtomicReference();
+        List<Location> transferred = new ArrayList();
+        List<Location> skipped = new ArrayList();
         createRoot(root, fatal);
         if (fatal.get() == null) {
-            ExecutorService pool = Executors.newFixedThreadPool(workers, named("Transfer"));
+            Flow flow = new Flow(progress, publisher, transferred, skipped, failed, fatal, announcing);
             Gate gate = new Gate(Math.max(1, Math.min(workers, items.size())), workers);
-            LinkedBlockingQueue<Object> events = new LinkedBlockingQueue();
-            CountDownLatch settled = new CountDownLatch(items.size());
-            List<Location> transferred = new ArrayList();
-            List<Location> skipped = new ArrayList();
             try {
-                createDirectories(pool, gate, work.directories(), o, stopped, fatal);
-                for (Item item : items) {
-                    pool.execute(() -> {
-                        Outcome outcome = transfer(item, o, gate, events, stopped, announce);
-                        events.add(outcome);
-                        settled.countDown();
-                    });
-                }
-                Thread tuner = adaptive && workers > 1 ? tune(gate) : null;
-                pump(progress, publisher, events, settled, items.size(), transferred, skipped, failed, fatal,
-                        stopped, announcing);
-                if (tuner != null) {
-                    tuner.interrupt();
+                if (workers == 1) {
+                    // One file after another, on the thread which asked for the transfer: no pool to
+                    // start and no handoff, so a caller on its own thread keeps it, and a handful of
+                    // files costs what a handful of files costs.
+                    createDirectories(gate, work.directories(), o, stopped, fatal);
+                    for (Item item : items) {
+                        transfer(item, o, gate, flow::accept, stopped, announce);
+                    }
+                    flow.finish();
+                } else {
+                    runPool(workers, gate, flow, items, work.directories(), o, stopped, announce, fatal);
                 }
             } finally {
                 gate.wake();
-                pool.shutdownNow();
             }
             tidy(work, o);
 
@@ -640,6 +635,33 @@ public final class Transfer {
         }
 
         return report(progress, List.of(), List.of(), failed, fatal.get());
+    }
+
+    /**
+     * Runs the files through a pool and drains their events here, so several files travel at once while
+     * the progress a caller sees still arrives one record at a time.
+     */
+    private void runPool(int workers, Gate gate, Flow flow, List<Item> items, List<Dir> directories, Option o,
+            BooleanSupplier stopped, Consumer<Location> announce, AtomicReference<Throwable> fatal) {
+        ExecutorService pool = Executors.newFixedThreadPool(workers, named("Transfer"));
+        LinkedBlockingQueue<Object> events = new LinkedBlockingQueue();
+        CountDownLatch settled = new CountDownLatch(items.size());
+        try {
+            createDirectories(pool, gate, directories, o, stopped, fatal);
+            for (Item item : items) {
+                pool.execute(() -> {
+                    transfer(item, o, gate, events::add, stopped, announce);
+                    settled.countDown();
+                });
+            }
+            Thread tuner = adaptive ? tune(gate) : null;
+            pump(flow, events, settled, items.size(), stopped);
+            if (tuner != null) {
+                tuner.interrupt();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /**
@@ -892,6 +914,23 @@ public final class Transfer {
         }
     }
 
+    /** Creates the destination directories on this thread, for a transfer with no pool to hand them to. */
+    private void createDirectories(Gate gate, List<Dir> directories, Option o, BooleanSupplier stopped,
+            AtomicReference<Throwable> fatal) {
+        boolean replace = o.existingMode <= 2;
+        for (Dir directory : directories) {
+            if (stopped.getAsBoolean()) {
+                return;
+            }
+            try {
+                create(directory.to(), replace);
+            } catch (IOException e) {
+                fatal.compareAndSet(null, e);
+                return;
+            }
+        }
+    }
+
     /** Creates the destination directories, so an empty source directory is not lost on the way. */
     private void createDirectories(ExecutorService workers, Gate gate, List<Dir> directories, Option o,
             BooleanSupplier stopped, AtomicReference<Throwable> fatal) {
@@ -989,8 +1028,8 @@ public final class Transfer {
     // Running
     // =======================================================
     /** Transfers one file and reports the outcome; it never throws into the pool. */
-    private Outcome transfer(Item item, Option o, Gate gate, LinkedBlockingQueue<Object> events,
-            BooleanSupplier stopped, Consumer<Location> announce) {
+    private void transfer(Item item, Option o, Gate gate, Sink sink, BooleanSupplier stopped,
+            Consumer<Location> announce) {
         long bytes = 0;
         boolean skipped = false;
         Throwable error = null;
@@ -1006,7 +1045,7 @@ public final class Transfer {
                     if (existing(item, o) == Existing.SKIP) {
                         skipped = true;
                     } else {
-                        bytes = move(item, events);
+                        bytes = move(item, sink);
                     }
                 }
             } finally {
@@ -1019,18 +1058,18 @@ public final class Transfer {
             error = e;
         }
 
-        return new Outcome(item, bytes, skipped, error);
+        sink.send(new Outcome(item, bytes, skipped, error));
     }
 
     /**
      * Sends one file, keeping the rename fast path for a move on the same volume and publishing every
      * chunk of a copy.
      */
-    private long move(Item item, LinkedBlockingQueue<Object> events) throws IOException {
+    private long move(Item item, Sink sink) throws IOException {
         if (mode == Mode.MOVE && Volumes.renameable(item.from(), item.to())) {
             try {
                 Files.move(item.from(), item.to(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                publish(events, item, item.size());
+                publish(sink, item, item.size());
 
                 return item.size();
             } catch (AtomicMoveNotSupportedException | FileAlreadyExistsException e) {
@@ -1038,7 +1077,7 @@ public final class Transfer {
             }
         }
 
-        long copied = copy(item, events);
+        long copied = copy(item, sink);
         if (mode == Mode.MOVE) {
             Files.delete(item.from());
         }
@@ -1064,18 +1103,18 @@ public final class Transfer {
      * either side) is left to the provider, which knows how to stage its own entries.
      * </p>
      */
-    private long copy(Item item, LinkedBlockingQueue<Object> events) throws IOException {
+    private long copy(Item item, Sink sink) throws IOException {
         if (!Volumes.onDisk(item.from()) || !Volumes.onDisk(item.to())) {
             Files.copy(item.from(), item.to(), StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
-            publish(events, item, item.size());
+            publish(sink, item, item.size());
 
             return item.size();
         }
-        return item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, events) : copyInline(item, events);
+        return item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, sink) : copyInline(item, sink);
     }
 
     /** Copies a file chunk by chunk, publishing every chunk. */
-    private long copyInline(Item item, LinkedBlockingQueue<Object> events) throws IOException {
+    private long copyInline(Item item, Sink sink) throws IOException {
         long total = 0;
         ByteBuffer buffer = buffer();
         try (FileChannel input = FileChannel.open(item.from(), StandardOpenOption.READ);
@@ -1091,7 +1130,7 @@ public final class Transfer {
                 while (buffer.hasRemaining()) {
                     output.write(buffer);
                 }
-                publish(events, item, read);
+                publish(sink, item, read);
                 total += read;
             }
         } catch (ClosedByInterruptException e) {
@@ -1129,7 +1168,7 @@ public final class Transfer {
      * fight over its position.
      * </p>
      */
-    private long copyPipelined(Item item, LinkedBlockingQueue<Object> events) throws IOException {
+    private long copyPipelined(Item item, Sink sink) throws IOException {
         ArrayBlockingQueue<ByteBuffer> empty = new ArrayBlockingQueue<>(PIPELINE_DEPTH);
         ArrayBlockingQueue<Object> filled = new ArrayBlockingQueue<>(PIPELINE_DEPTH);
         for (int index = 0; index < PIPELINE_DEPTH; index++) {
@@ -1157,7 +1196,7 @@ public final class Transfer {
                 }
                 chunk.clear();
                 empty.add(chunk);
-                publish(events, item, size);
+                publish(sink, item, size);
                 written += size;
             }
         } catch (InterruptedException e) {
@@ -1227,10 +1266,10 @@ public final class Transfer {
                 StandardOpenOption.TRUNCATE_EXISTING);
     }
 
-    private void publish(LinkedBlockingQueue<Object> events, Item item, long bytes) {
+    private void publish(Sink sink, Item item, long bytes) {
         if (bytes > 0) {
             arrived.addAndGet(bytes);
-            events.add(new Chunk(item, bytes));
+            sink.send(new Chunk(item, bytes));
         }
     }
 
@@ -1250,20 +1289,92 @@ public final class Transfer {
     }
 
     /**
-     * Turns worker events into progress events. Emitting from this thread alone means a subscriber
-     * never sees a half-updated record, and byte updates can be throttled.
+     * <p>
+     * The bookkeeping between a running transfer and the progress it publishes. One object holds the
+     * state so the two ways of driving it &mdash; a pool whose events are drained here, or one file
+     * after another on the calling thread &mdash; agree on what a progress event means.
+     * </p>
      */
-    private void pump(Progress progress, Publisher publisher, LinkedBlockingQueue<Object> events,
-            CountDownLatch settled, int total, List<Location> transferred, List<Location> skipped,
-            Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, BooleanSupplier stopped,
-            Object announcing) {
+    private final class Flow {
+
+        private final Progress progress;
+
+        private final Publisher publisher;
+
+        private final List<Location> transferred;
+
+        private final List<Location> skipped;
+
+        private final Map<Location, Throwable> failed;
+
+        private final AtomicReference<Throwable> fatal;
+
+        private final Object announcing;
+
+        /** Bytes published for a file which never finished, so cancelling or failing halfway does not take them back. */
+        private final Map<Item, Long> landed = new HashMap();
+
+        private long inFlight;
+
+        private int finished;
+
+        Flow(Progress progress, Publisher publisher, List<Location> transferred, List<Location> skipped,
+                Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, Object announcing) {
+            this.progress = progress;
+            this.publisher = publisher;
+            this.transferred = transferred;
+            this.skipped = skipped;
+            this.failed = failed;
+            this.fatal = fatal;
+            this.announcing = announcing;
+        }
+
+        /**
+         * Applies one event from the workers, publishing the result when a file came in and reporting
+         * that it did, so a partial update can be held back until the next moment worth telling about.
+         */
+        boolean accept(Object event) {
+            if (event instanceof Chunk chunk) {
+                landed.merge(chunk.item(), chunk.bytes(), Long::sum);
+                inFlight += chunk.bytes();
+                progress.inflight(inFlight);
+
+                return false;
+            }
+            if (event instanceof Outcome outcome) {
+                finished++;
+                long partial = landed.getOrDefault(outcome.item(), 0L);
+                landed.remove(outcome.item());
+                inFlight = Math.max(0, inFlight - partial);
+                settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
+                progress.inflight(inFlight);
+                publish();
+
+                return true;
+            }
+
+            return false;
+        }
+
+        void publish() {
+            synchronized (announcing) {
+                publisher.accept(progress);
+            }
+        }
+
+        void finish() {
+            progress.inflight(0);
+        }
+    }
+
+    /**
+     * Turns worker events into progress events. Emitting from one thread means a subscriber never sees a
+     * half-updated record, and byte updates can be throttled.
+     */
+    private void pump(Flow flow, LinkedBlockingQueue<Object> events, CountDownLatch settled, int total,
+            BooleanSupplier stopped) {
         long lastReport = System.nanoTime();
-        long inFlight = 0;
-        int finished = 0;
-        // Bytes published for a file which never finished, so cancelling or failing halfway does not
-        // take them back and leave the reported progress smaller than it was a moment ago.
-        Map<Item, Long> landed = new HashMap();
-        while (finished < total) {
+        while (flow.finished < total) {
             Object event;
             try {
                 event = events.poll(POLL_TIMEOUT, TimeUnit.MILLISECONDS);
@@ -1271,38 +1382,24 @@ public final class Transfer {
                 Thread.currentThread().interrupt();
                 break;
             }
-            if (event instanceof Chunk chunk) {
-                landed.merge(chunk.item(), chunk.bytes(), Long::sum);
-                inFlight += chunk.bytes();
-                progress.inflight(inFlight);
-            } else if (event instanceof Outcome outcome) {
-                finished++;
-                long partial = landed.getOrDefault(outcome.item(), 0L);
-                landed.remove(outcome.item());
-                inFlight = Math.max(0, inFlight - partial);
-                settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
-                progress.inflight(inFlight);
-                synchronized (announcing) {
-                    publisher.accept(progress);
-                }
+            if (event != null) {
+                flow.accept(event);
                 lastReport = System.nanoTime();
-                continue;
             } else if (settled.getCount() == 0) {
                 break;
             } else if (stopped.getAsBoolean()) {
                 await(settled);
                 break;
-            }
-            long now = System.nanoTime();
-            if (now - lastReport >= REPORT_INTERVAL) {
-                synchronized (announcing) {
-                    publisher.accept(progress);
+            } else {
+                long now = System.nanoTime();
+                if (now - lastReport >= REPORT_INTERVAL) {
+                    flow.publish();
+                    lastReport = now;
                 }
-                lastReport = now;
             }
         }
         await(settled);
-        progress.inflight(0);
+        flow.finish();
     }
 
     private void settle(Progress progress, Outcome outcome, long credited, List<Location> transferred,
@@ -1452,6 +1549,12 @@ public final class Transfer {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** Where one file's news goes: a queue while several files travel, or straight to the flow. */
+    @FunctionalInterface
+    private interface Sink {
+        void send(Object event);
     }
 
     /** A progress event sink, called only from the thread which runs the transfer. */
