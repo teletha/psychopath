@@ -173,6 +173,67 @@ public final class Transfer {
     /** How long to wait for an event before checking the stop condition again. (milli) */
     private static final long POLL_TIMEOUT = 200L;
 
+    /**
+     * <p>
+     * One file of a running transfer, as a watcher sees it: what it is, where it is going, how far it
+     * has got, and whether it is still going.
+     * </p>
+     *
+     * @param source The file being sent.
+     * @param target The path it is written to.
+     * @param size Its measured size. (byte)
+     * @param transferred Bytes which have landed so far. (byte)
+     * @param state Where it stands.
+     */
+    public record Unit(Location source, Path target, long size, long transferred, State state) {
+
+        /** Whether a file is waiting, moving, or settled and how. */
+        public enum State {
+            QUEUED, RUNNING, DONE, SKIPPED, FAILED
+        }
+
+        /**
+         * @return The share of this file which has landed. (0 ~ 100)
+         */
+        public int percent() {
+            if (size <= 0) {
+                return state == State.DONE || state == State.SKIPPED || state == State.FAILED ? 100 : 0;
+            }
+
+            return (int) Math.min(100, transferred * 100 / size);
+        }
+
+        /**
+         * @return {@code true} while bytes are moving.
+         */
+        public boolean isMoving() {
+            return state == State.RUNNING;
+        }
+
+        @Override
+        public String toString() {
+            return "Unit[" + source.name() + ", " + transferred + "/" + size + ", " + state + "]";
+        }
+    }
+
+    /** The mutable half of a {@link Unit}, updated by the thread which drives the transfer. */
+    private static final class Watch {
+
+        private final Item item;
+
+        private volatile long transferred;
+
+        private volatile Unit.State state = Unit.State.QUEUED;
+
+        Watch(Item item) {
+            this.item = item;
+        }
+
+        Unit unit() {
+            return new Unit(item.source(), item.to(), item.size(), transferred, state);
+        }
+    }
+
     /** One source and the exact place it becomes, which is what a plan with renames produces. */
     public record Route(Location source, Location target) {
     }
@@ -273,6 +334,31 @@ public final class Transfer {
 
     /** Files which used up their retries, so the ones after them need not try as hard. */
     private final AtomicInteger exhausted = new AtomicInteger();
+
+    /** The files of the running transfer, so a watcher can ask what each one is doing. */
+    private volatile List<Watch> watching = List.of();
+
+    /**
+     * <p>
+     * The files of the transfer as they stand right now, in the order they were measured. Empty before
+     * a transfer has measured its tree, so a watcher polling it while a {@link #progress()} stream runs
+     * sees the same picture the bar does.
+     * </p>
+     * <p>
+     * The list is a snapshot; it does not follow the transfer on its own.
+     * </p>
+     *
+     * @return
+     */
+    public List<Unit> units() {
+        List<Watch> watching = this.watching;
+        List<Unit> units = new ArrayList(watching.size());
+        for (Watch watch : watching) {
+            units.add(watch.unit());
+        }
+
+        return List.copyOf(units);
+    }
 
     /** The running {@link Progress}, so a caller can read it after {@link #cancel()}. */
     private volatile Progress progress;
@@ -645,6 +731,7 @@ public final class Transfer {
         }
 
         List<Item> items = work.items();
+        List<Watch> watching = this.watching = items.stream().map(Watch::new).toList();
         int workers = workers(items, o);
         Map<Location, Throwable> failed = new LinkedHashMap();
         AtomicReference<Throwable> fatal = new AtomicReference();
@@ -652,7 +739,7 @@ public final class Transfer {
         List<Location> skipped = new ArrayList();
         createRoot(root, fatal);
         if (fatal.get() == null) {
-            Flow flow = new Flow(progress, publisher, transferred, skipped, failed, fatal, announcing);
+            Flow flow = new Flow(progress, publisher, transferred, skipped, failed, fatal, announcing, watching);
             Gate gate = new Gate(Math.max(1, Math.min(workers, items.size())), workers);
             try {
                 if (workers == 1) {
@@ -1426,6 +1513,9 @@ public final class Transfer {
         /** Files taken up and not settled yet, in the order they were started. */
         private final Map<Item, Boolean> running = new LinkedHashMap();
 
+        /** What each file of this transfer has reached, for a caller watching them one by one. */
+        private final Map<Item, Watch> watched = new HashMap();
+
         private long inFlight;
 
         private int inFlightFiles;
@@ -1435,7 +1525,8 @@ public final class Transfer {
         private long lastPublish;
 
         Flow(Progress progress, Publisher publisher, List<Location> transferred, List<Location> skipped,
-                Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, Object announcing) {
+                Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, Object announcing,
+                List<Watch> watching) {
             this.progress = progress;
             this.publisher = publisher;
             this.transferred = transferred;
@@ -1443,6 +1534,9 @@ public final class Transfer {
             this.failed = failed;
             this.fatal = fatal;
             this.announcing = announcing;
+            for (Watch watch : watching) {
+                watched.put(watch.item, watch);
+            }
         }
 
         /**
@@ -1458,6 +1552,10 @@ public final class Transfer {
                 inFlightFiles = running.size();
                 progress.location = current();
                 progress.inflightFiles(inFlightFiles);
+                Watch watch = watched.get(start.item());
+                if (watch != null) {
+                    watch.state = Unit.State.RUNNING;
+                }
                 publish();
                 lastPublish = System.nanoTime();
 
@@ -1467,6 +1565,10 @@ public final class Transfer {
                 landed.merge(chunk.item(), chunk.bytes(), Long::sum);
                 inFlight += chunk.bytes();
                 progress.inflight(inFlight);
+                Watch watch = watched.get(chunk.item());
+                if (watch != null) {
+                    watch.transferred += chunk.bytes();
+                }
                 // A large file is worth watching move, but not for every megabyte of it.
                 long now = System.nanoTime();
                 if (now - lastPublish >= REPORT_INTERVAL) {
@@ -1482,6 +1584,10 @@ public final class Transfer {
                 landed.remove(restart.item());
                 inFlight = Math.max(0, inFlight - partial);
                 progress.inflight(inFlight);
+                Watch watch = watched.get(restart.item());
+                if (watch != null) {
+                    watch.transferred = 0;
+                }
 
                 return false;
             }
@@ -1492,11 +1598,18 @@ public final class Transfer {
                 long partial = landed.getOrDefault(outcome.item(), 0L);
                 landed.remove(outcome.item());
                 inFlight = Math.max(0, inFlight - partial);
-                settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
+                long credited = Math.max(partial, outcome.bytes());
+                settle(progress, outcome, credited, transferred, skipped, failed, fatal);
                 // With work still going, name that rather than the file which just landed.
                 progress.location = current();
                 progress.inflightFiles(inFlightFiles);
                 progress.inflight(inFlight);
+                Watch watch = watched.get(outcome.item());
+                if (watch != null) {
+                    watch.transferred = credited;
+                    watch.state = outcome.error() != null ? Unit.State.FAILED
+                            : outcome.skipped() ? Unit.State.SKIPPED : Unit.State.DONE;
+                }
                 publish();
                 lastPublish = System.nanoTime();
 

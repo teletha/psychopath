@@ -589,6 +589,59 @@ class TransferTest extends LocationTestHelper {
         assert marks.get(marks.size() - 1).files() == 6;
     }
 
+    /** A watcher expanding the details wants each file, not only the running total. */
+    @Test
+    void unitsTellEachFileApart() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 5; index++) {
+                $.file("file" + index, "x".repeat(256 * 1024));
+            }
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+        List<Integer> moving = new ArrayList();
+        List<Integer> settled = new ArrayList();
+
+        Transfer transfer = Transfer.of(in).to(out).parallel(2).adaptive(false);
+        transfer.progress().to(progress -> {
+            List<Transfer.Unit> units = transfer.units();
+            moving.add((int) units.stream().filter(Transfer.Unit::isMoving).count());
+            settled.add((int) units.stream().filter(unit -> unit.state() != Transfer.Unit.State.QUEUED
+                    && unit.state() != Transfer.Unit.State.RUNNING).count());
+        });
+
+        List<Transfer.Unit> units = transfer.units();
+        assert units.size() == 5;
+        assert units.stream().allMatch(unit -> unit.state() == Transfer.Unit.State.DONE) : units.toString();
+        assert units.stream().mapToLong(Transfer.Unit::size).sum() == total;
+        assert units.stream().allMatch(unit -> unit.percent() == 100) : units.toString();
+        assert units.stream().map(unit -> unit.target().toString()).allMatch(path -> path.contains("In")) : units
+                .toString();
+        assert !moving.isEmpty();
+        assert settled.get(settled.size() - 1) == 5;
+    }
+
+    /** A file which could not be sent is visible on its own line, not lost in the total. */
+    @Test
+    void aFailedFileShowsAsFailed() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("ok.txt", "fine");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("ok.txt", () -> {
+                $.file("in-the-way", "blocker");
+            });
+        });
+        Transfer transfer = Transfer.of(in).to(out).parallel(1).adaptive(false)
+                .option(o -> o.stopExisting().strip());
+
+        TransferReport report = transfer.run();
+
+        assert !report.failed().isEmpty() : "the blocked name should not pass";
+        assert transfer.units().stream().anyMatch(unit -> unit.state() == Transfer.Unit.State.FAILED) : transfer
+                .units().toString();
+    }
+
     @Test
     void aTransferOfNothingIsANoop() {
         Directory in = locateDirectory("In");
