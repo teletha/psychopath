@@ -6,7 +6,7 @@ const root = {
 	],
 	"types": [
 		{
-			"name": "Option",
+			"name": "Directory",
 			"packageName": "psychopath",
 			"type": "Class"
 		},
@@ -16,17 +16,27 @@ const root = {
 			"type": "Class"
 		},
 		{
-			"name": "Location",
-			"packageName": "psychopath",
-			"type": "AbstractClass"
-		},
-		{
-			"name": "Locator",
+			"name": "Transfer",
 			"packageName": "psychopath",
 			"type": "Class"
 		},
 		{
-			"name": "Progress",
+			"name": "Transfer.Mode",
+			"packageName": "psychopath",
+			"type": "Enum"
+		},
+		{
+			"name": "File",
+			"packageName": "psychopath",
+			"type": "Class"
+		},
+		{
+			"name": "TransferReport",
+			"packageName": "psychopath",
+			"type": "Record"
+		},
+		{
+			"name": "Locator",
 			"packageName": "psychopath",
 			"type": "Class"
 		},
@@ -36,14 +46,19 @@ const root = {
 			"type": "Interface"
 		},
 		{
-			"name": "Directory",
+			"name": "Progress",
 			"packageName": "psychopath",
 			"type": "Class"
 		},
 		{
-			"name": "File",
+			"name": "Option",
 			"packageName": "psychopath",
 			"type": "Class"
+		},
+		{
+			"name": "Location",
+			"packageName": "psychopath",
+			"type": "AbstractClass"
 		}
 	]
 }

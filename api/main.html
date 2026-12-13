@@ -19,10 +19,10 @@
 		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
 		<link href="main.css" rel="stylesheet"/>
 	</head>
-	<body class="w">
-		<header class="x" date="2026-12-12">
-			<h1 class="b"><a href="index.html"><code>Psychopath</code></a></h1>
-			<nav class="i"><a href="api/main.html" id="API"><svg class="package">
+	<body class="t">
+		<header class="T" date="2026-12-13">
+			<h1 class="U"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="V"><a href="api/main.html" id="API"><svg class="package">
 						<use href="main.svg#package"/>
 					</svg>
 				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
@@ -35,16 +35,16 @@
 						<use href="main.svg#github"/>
 					</svg>
 				</a></nav>
-			<div class="s"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+			<div class="W"><a aria-label="Change color scheme" id="theme"><svg class="sun">
 						<use href="main.svg#sun"/>
 					</svg><svg class="moon">
 						<use href="main.svg#moon"/>
 					</svg>
 				</a></div>
 		</header>
-		<nav class="y"></nav>
-		<article class="O" id="Article">
-			<div class="j">
+		<nav class="O"></nav>
+		<article class="u" id="Article">
+			<div class="R">
 				<section class="A">
 					<h2>Psychopath API Overview</h2>
 					<p>This page provides a concise overview of the available APIs, including their purpose, key functionalities, and usage patterns. It serves as a starting point for developers to understand how to integrate and interact with the system effectively.</p>
@@ -61,12 +61,23 @@
 						<h4>🛠️ Class</h4>
 						<table>
 							<tr>
-								<td><code><a href="api/psychopath.Option.html">Option</a></code></td>
+								<td><code><a href="api/psychopath.Directory.html">Directory</a></code></td>
 								<td>no description</td>
 							</tr>
 							<tr>
 								<td><code><a href="api/psychopath.Folder.html">Folder</a></code></td>
 								<td>Virtual directory to manage resources from various entries.</td>
+							</tr>
+							<tr>
+								<td><code><a href="api/psychopath.Transfer.html">Transfer</a></code></td>
+								<td>
+A transfer of Locations from one place to another, arranged around how storage behaves
+rather than around a single Files#copy call.
+</td>
+							</tr>
+							<tr>
+								<td><code><a href="api/psychopath.File.html">File</a></code></td>
+								<td>no description</td>
 							</tr>
 							<tr>
 								<td><code><a href="api/psychopath.Locator.html">Locator</a></code></td>
@@ -77,20 +88,38 @@
 								<td>You can get detailed progress information on the process.</td>
 							</tr>
 							<tr>
-								<td><code><a href="api/psychopath.Directory.html">Directory</a></code></td>
+								<td><code><a href="api/psychopath.Option.html">Option</a></code></td>
 								<td>no description</td>
 							</tr>
+						</table>
+					</section>
+					<section class="A">
+						<h4>🛠️ Enum</h4>
+						<table>
 							<tr>
-								<td><code><a href="api/psychopath.File.html">File</a></code></td>
-								<td>no description</td>
+								<td><code><a href="api/psychopath.Transfer.Mode.html">Transfer.Mode</a></code></td>
+								<td>Whether the originals stay behind.</td>
+							</tr>
+						</table>
+					</section>
+					<section class="A">
+						<h4>🛠️ Record</h4>
+						<table>
+							<tr>
+								<td><code><a href="api/psychopath.TransferReport.html">TransferReport</a></code></td>
+								<td>
+What a Transfer actually did. A transfer which was cancelled or hit a read-only share is a
+normal ending rather than an exception, so the caller can decide whether to retry the missing
+pieces:
+</td>
 							</tr>
 						</table>
 					</section>
 				</section>
 			</div>
 		</article>
-		<aside class="h"></aside>
-		<footer class="Q">
+		<aside class="w"></aside>
+		<footer class="v">
 			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
 		</footer>
 	</body>

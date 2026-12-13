@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8"/>
+		<meta content="width=device-width, initial-scale=1" name="viewport"/>
+		<meta content="Explains how to use Psychopath and its API. FileSystem utilities." name="description"/>
+		<link href="https://cdn.jsdelivr.net" rel="preconnect"/>
+		<link href="https://fonts.googleapis.com" rel="preconnect"/>
+		<link crossorigin="null" href="https://fonts.gstatic.com" rel="preconnect"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<title>Psychopath API</title>
+		<base href="../"/>
+		<script src="mimic.js" type="module"></script>
+		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
+		<link href="main.css" rel="stylesheet"/>
+	</head>
+	<body class="t">
+		<header class="T" date="2026-12-13">
+			<h1 class="U"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="V"><a href="api/main.html" id="API"><svg class="package">
+						<use href="main.svg#package"/>
+					</svg>
+				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
+						<use href="main.svg#activity"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath/discussions" id="Community" target="_blank"><svg class="user">
+						<use href="main.svg#user"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath" id="Repository" target="_blank"><svg class="github">
+						<use href="main.svg#github"/>
+					</svg>
+				</a></nav>
+			<div class="W"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+						<use href="main.svg#sun"/>
+					</svg><svg class="moon">
+						<use href="main.svg#moon"/>
+					</svg>
+				</a></div>
+		</header>
+		<nav class="O"></nav>
+		<article class="u" id="Article">
+			<section class="R"><code class="X">psychopath</code>
+				<h2 class="Record Q"><code class="q">TransferReport</code></h2>
+				<div class="i">
+					<ul class="E G">
+						<li><code><a aria-label="java.lang.Record 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Record.html">Record</a></code></li>
+					</ul>
+				</div><span class="A"><p>
+What a <code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code> actually did. A transfer which was cancelled or hit a read-only share is a
+normal ending rather than an exception, so the caller can decide whether to retry the missing
+pieces:
+</p><pre><code>
+TransferReport report = Transfer.of(source).to(destination).parallel(8).run();
+report.failed().forEach((file, cause) -&gt; log.warn(file + &quot; : &quot; + cause));
+</code>
+					</pre>
+				</span></section>
+			<section class="R" id="TransferReport(psychopath.Progress,java.util.List,java.util.List,java.util.Map,boolean)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">TransferReport</code><code class="DB">(<code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code><code class="parameterName">progress</code>, <code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">transferred</code>, <code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">skipped</code>, <code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code><code class="parameterName">failed</code>, <code>boolean</code><code class="parameterName">cancelled</code>)</code></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code><code class="parameterName">progress</code></td>
+						<td></td>
+					</tr>
+					<tr class="K">
+						<td><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">transferred</code></td>
+						<td></td>
+					</tr>
+					<tr class="K">
+						<td><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">skipped</code></td>
+						<td></td>
+					</tr>
+					<tr class="K">
+						<td><code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code><code class="parameterName">failed</code></td>
+						<td></td>
+					</tr>
+					<tr class="K">
+						<td><code>boolean</code><code class="parameterName">cancelled</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="isComplete()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">isComplete</code><code class="DB">()</code><i class="r"><code>boolean</code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>boolean</code></td>
+						<td><span><code>true</code> if everything asked for arrived and nothing failed.</span></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="retryable()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">retryable</code><code class="DB">()</code><i class="r"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>The sources which still need to be sent, i.e. the ones which failed.</p></span></section>
+			<section class="R" id="toString()">
+				<h2 class="CB"><i class="OVERRIDE PUBLIC"></i><code class="q">toString</code><code class="DB">()</code><i class="r"><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></td>
+						<td><span><p>A description of the outcome, for logs and error dialogs.</p></span></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="hashCode()">
+				<h2 class="CB"><i class="FINAL"><i class="PUBLIC"></i></i><code class="q">hashCode</code><code class="DB">()</code><i class="r"><code>int</code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>int</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="equals(java.lang.Object)">
+				<h2 class="CB"><i class="FINAL"><i class="PUBLIC"></i></i><code class="q">equals</code><code class="DB">(<code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code>)</code><i class="r"><code>boolean</code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code></td>
+						<td></td>
+					</tr>
+					<tr class="BB">
+						<td><code>boolean</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="progress()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">progress</code><code class="DB">()</code><i class="r"><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="transferred()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">transferred</code><code class="DB">()</code><i class="r"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="skipped()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">skipped</code><code class="DB">()</code><i class="r"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="failed()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">failed</code><code class="DB">()</code><i class="r"><code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="cancelled()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">cancelled</code><code class="DB">()</code><i class="r"><code>boolean</code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>boolean</code></td>
+						<td></td>
+					</tr>
+				</table>
+			</section>
+		</article>
+		<aside class="w">
+			<div class="AB">
+				<h5 class="J">Constructors</h5>
+				<ul>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#TransferReport(psychopath.Progress,java.util.List,java.util.List,java.util.Map,boolean)">TransferReport</a></code><code class="DB">(<code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code><code class="parameterName">progress</code>, <code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">transferred</code>, <code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code><code class="parameterName">skipped</code>, <code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code><code class="parameterName">failed</code>, <code>boolean</code><code class="parameterName">cancelled</code>)</code></li>
+				</ul>
+				<h5 class="J">Methods</h5>
+				<ul>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#isComplete()">isComplete</a></code><code class="DB">()</code><i class="s"><code>boolean</code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#retryable()">retryable</a></code><code class="DB">()</code><i class="s"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></li>
+					<li class="KB"><i class="OVERRIDE PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#toString()">toString</a></code><code class="DB">()</code><i class="s"><code><a aria-label="java.lang.String 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/String.html">String</a></code></i></li>
+					<li class="KB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.TransferReport.html#hashCode()">hashCode</a></code><code class="DB">()</code><i class="s"><code>int</code></i></li>
+					<li class="KB"><i class="FINAL"><i class="PUBLIC"></i></i><code><a href="api/psychopath.TransferReport.html#equals(java.lang.Object)">equals</a></code><code class="DB">(<code><a aria-label="java.lang.Object 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Object.html">Object</a></code><code class="parameterName">o</code>)</code><i class="s"><code>boolean</code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#progress()">progress</a></code><code class="DB">()</code><i class="s"><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#transferred()">transferred</a></code><code class="DB">()</code><i class="s"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#skipped()">skipped</a></code><code class="DB">()</code><i class="s"><code><a aria-label="java.util.List 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/List.html">List</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#failed()">failed</a></code><code class="DB">()</code><i class="s"><code><a aria-label="java.util.Map 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Map.html">Map</a><code class="parameters"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>, <code><a aria-label="java.lang.Throwable 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Throwable.html">Throwable</a></code></code></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.TransferReport.html#cancelled()">cancelled</a></code><code class="DB">()</code><i class="s"><code>boolean</code></i></li>
+				</ul>
+			</div>
+		</aside>
+		<footer class="v">
+			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
+		</footer>
+	</body>
+	<script src="root.js"></script>
+	<script src="main.js" type="module"></script>
+</html>

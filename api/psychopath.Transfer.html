@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8"/>
+		<meta content="width=device-width, initial-scale=1" name="viewport"/>
+		<meta content="Explains how to use Psychopath and its API. FileSystem utilities." name="description"/>
+		<link href="https://cdn.jsdelivr.net" rel="preconnect"/>
+		<link href="https://fonts.googleapis.com" rel="preconnect"/>
+		<link crossorigin="null" href="https://fonts.gstatic.com" rel="preconnect"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Inter" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Material+Icons" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<link as="style" fetchpriority="high" href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" rel="preload"/>
+		<link href="https://fonts.googleapis.com/css2?display=swap&amp;family=Vollkorn" media="print" onload="this.media=&apos;all&apos;" rel="stylesheet"/>
+		<title>Psychopath API</title>
+		<base href="../"/>
+		<script src="mimic.js" type="module"></script>
+		<link href="https://cdn.jsdelivr.net/npm/ress@4.0.0/dist/ress.min.css" rel="stylesheet"/>
+		<link href="main.css" rel="stylesheet"/>
+	</head>
+	<body class="t">
+		<header class="T" date="2026-12-13">
+			<h1 class="U"><a href="index.html"><code>Psychopath</code></a></h1>
+			<nav class="V"><a href="api/main.html" id="API"><svg class="package">
+						<use href="main.svg#package"/>
+					</svg>
+				</a><a href="doc/changelog.html" id="Activity"><svg class="activity">
+						<use href="main.svg#activity"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath/discussions" id="Community" target="_blank"><svg class="user">
+						<use href="main.svg#user"/>
+					</svg>
+				</a><a href="https://github.com/teletha/psychopath" id="Repository" target="_blank"><svg class="github">
+						<use href="main.svg#github"/>
+					</svg>
+				</a></nav>
+			<div class="W"><a aria-label="Change color scheme" id="theme"><svg class="sun">
+						<use href="main.svg#sun"/>
+					</svg><svg class="moon">
+						<use href="main.svg#moon"/>
+					</svg>
+				</a></div>
+		</header>
+		<nav class="O"></nav>
+		<article class="u" id="Article">
+			<section class="R"><code class="X">psychopath</code>
+				<h2 class="Class Q"><code class="q">Transfer</code></h2>
+				<div class="i"></div><span class="A"><p>
+A transfer of <code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code>s from one place to another, arranged around how storage behaves
+rather than around a single <code><a aria-label="java.nio.file.Files 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Files.html#copy">Files#copy</a></code> call.
+</p><ul>
+						<li>The tree is measured before anything moves, so <code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code> starts out with a total that
+is already right instead of one that grows while you watch.</li>
+						<li>Bytes are published as they land, so one huge file is not a single dot on an empty bar.</li>
+						<li>A move stays a rename while both ends share a volume. Across a volume it copies with progress
+and then deletes, rather than letting <code><a aria-label="java.nio.file.Files 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Files.html#move">Files#move</a></code> copy without telling anyone.</li>
+						<li>Several files can travel at once, which is what a share that answers slowly needs, and the
+worker count can follow the measured throughput.</li>
+					</ul><p>
+The transfer runs on the thread which subscribes to the returned stream and stops when that
+subscription is disposed or <code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html#cancel()">#cancel()</a></code> is called, the same way the tracked operations
+start and stop.
+</p><pre><code>
+Transfer.of(Locator.directory(&quot;C:/pictures&quot;))
+        .to(Locator.directory(&quot;N:/backup&quot;))
+        .mode(Transfer.Mode.MOVE)
+        .parallel(8)
+        .progress()
+        .to(progress -&gt; ...);
+</code>
+					</pre>
+				</span></section>
+			<section class="R" id="keepEmptyDirectories()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">keepEmptyDirectories</code><code class="DB">()</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>
+Keeps a directory which receives no file. The classic operations drop such a directory, because
+an empty result of a filtered selection is usually noise, but a file manager wants the tree it
+was shown, gaps included.
+</p>
+				</span></section>
+			<section class="R" id="of(psychopath.Location...)">
+				<h2 class="CB"><i class="STATIC PUBLIC"></i><code class="q">of</code><code class="DB">(<code array="var"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">sources</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code array="var"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">sources</code></td>
+						<td><span><p>Locations to transfer.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Prepares a transfer of the given locations.</p></span></section>
+			<section class="R" id="of(java.util.Collection)">
+				<h2 class="CB"><i class="STATIC PUBLIC"></i><code class="q">of</code><code class="DB">(<code><a aria-label="java.util.Collection 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Collection.html">Collection</a><code class="parameters"><code>?</code><code class="extends"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></code><code class="parameterName">sources</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="java.util.Collection 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Collection.html">Collection</a><code class="parameters"><code>?</code><code class="extends"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></code><code class="parameterName">sources</code></td>
+						<td><span><p>Locations to transfer.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Prepares a transfer of the given locations.</p></span></section>
+			<section class="R" id="to(psychopath.Directory)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">to</code><code class="DB">(<code><a aria-label="psychopath.Directory" href="api/psychopath.Directory.html">Directory</a></code><code class="parameterName">destination</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="psychopath.Directory" href="api/psychopath.Directory.html">Directory</a></code><code class="parameterName">destination</code></td>
+						<td><span><p>A destination <code><a aria-label="psychopath.Directory" href="api/psychopath.Directory.html">Directory</a></code>.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Sets the destination directory. Sources are allocated under it exactly as the classic copy and
+move operations allocate them, <code><a aria-label="java.lang.StackWalker.Option 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/StackWalker.Option.html#allocateIn(java.lang.String)">Option#allocateIn(String)</a></code> included.</p></span></section>
+			<section class="R" id="mode(psychopath.Transfer.Mode)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">mode</code><code class="DB">(<code><a aria-label="psychopath.Transfer.Mode" href="api/psychopath.Transfer.Mode.html">Mode</a></code><code class="parameterName">mode</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="psychopath.Transfer.Mode" href="api/psychopath.Transfer.Mode.html">Mode</a></code><code class="parameterName">mode</code></td>
+						<td><span><p>A <code><a aria-label="psychopath.Transfer.Mode" href="api/psychopath.Transfer.Mode.html">Mode</a></code>.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Sets the transfer mode, <code><a aria-label="psychopath.Transfer.Mode" href="api/psychopath.Transfer.Mode.html#COPY">Mode#COPY</a></code> by default.</p></span></section>
+			<section class="R" id="move()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">move</code><code class="DB">()</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Shortcut for <code>mode(Mode.MOVE)</code>.</p></span></section>
+			<section class="R" id="option(java.util.function.Function)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">option</code><code class="DB">(<code><a aria-label="java.util.function.Function 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/function/Function.html">Function</a><code class="parameters"><code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code>, <code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code></code></code><code class="parameterName">option</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code><a aria-label="java.util.function.Function 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/function/Function.html">Function</a><code class="parameters"><code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code>, <code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code></code></code><code class="parameterName">option</code></td>
+						<td><span><p>An <code><a aria-label="java.lang.StackWalker.Option 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/StackWalker.Option.html">Option</a></code> builder.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Sets the <code><a aria-label="java.lang.StackWalker.Option 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/StackWalker.Option.html">Option</a></code> which selects and places the files. Glob patterns, <code>take</code>
+filters, <code>depth</code>, <code>strip</code>, <code>allocateIn</code>, <code>sync</code> and the existing-file
+modes behave as they do for the classic operations.</p></span></section>
+			<section class="R" id="parallel(int)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">parallel</code><code class="DB">(<code>int</code><code class="parameterName">parallel</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code>int</code><code class="parameterName">parallel</code></td>
+						<td><span><p>A maximum number of concurrent files.</p></span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Allows up to this many files to travel at once. The default of 1 keeps the behaviour of the
+classic operations, where the next file starts when the one before it finished.</p></span></section>
+			<section class="R" id="adaptive(boolean)">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">adaptive</code><code class="DB">(<code>boolean</code><code class="parameterName">adaptive</code>)</code><i class="r"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></h2>
+				<table class="HB">
+					<tr class="K">
+						<td><code>boolean</code><code class="parameterName">adaptive</code></td>
+						<td><span><code>true</code> to tune the worker count automatically.</span></td>
+					</tr>
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></td>
+						<td></td>
+					</tr>
+				</table><span class="A"><p>Moves <code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html#parallel(int)">#parallel(int)</a></code> with the measured throughput, so a share which degrades under
+load settles back down and one with headroom is used harder. It matters only when more than
+one file may travel at once.</p></span></section>
+			<section class="R" id="cancel()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">cancel</code><code class="DB">()</code><i class="r"><code>boolean</code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>boolean</code></td>
+						<td><span><code>true</code> if this call changed the state.</span></td>
+					</tr>
+				</table><span class="A"><p>Requests a stop at the next chunk boundary. Files which are already written stay written, and
+the ones never started are simply absent from the report.</p></span></section>
+			<section class="R" id="isCancelled()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">isCancelled</code><code class="DB">()</code><i class="r"><code>boolean</code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>boolean</code></td>
+						<td><span><code>true</code> once <code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html#cancel()">#cancel()</a></code> has been requested.</span></td>
+					</tr>
+				</table>
+			</section>
+			<section class="R" id="progress()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">progress</code><code class="DB">()</code><i class="r"><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></code></code></td>
+						<td><span><p>A event stream which emits <code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code>.</p></span></td>
+					</tr>
+				</table><span class="A"><p>
+Builds the stream of <code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code> events, updated by bytes rather than only per file.
+</p><p>
+The transfer starts on the first subscription and stops when that subscription is disposed.
+</p>
+				</span></section>
+			<section class="R" id="report()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">report</code><code class="DB">()</code><i class="r"><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></code></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></code></code></td>
+						<td><span><p>A event stream which emits a <code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code>.</p></span></td>
+					</tr>
+				</table><span class="A"><p>Builds the stream which emits the single <code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code> of a finished transfer.</p></span></section>
+			<section class="R" id="run()">
+				<h2 class="CB"><i class="PUBLIC"></i><code class="q">run</code><code class="DB">()</code><i class="r"><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></i></h2>
+				<table class="HB">
+					<tr class="BB">
+						<td><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></td>
+						<td><span><p>A <code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code>.</p></span></td>
+					</tr>
+				</table><span class="A"><p>
+Runs the transfer on this thread and waits for its outcome. The failures of individual files
+are collected in the report rather than thrown, because a half-copied tree is information a
+caller needs in order to retry.
+</p>
+				</span></section>
+		</article>
+		<aside class="w">
+			<div class="AB">
+				<h5 class="J">Static Methods</h5>
+				<ul>
+					<li class="KB"><i class="STATIC PUBLIC"></i><code><a href="api/psychopath.Transfer.html#of(psychopath.Location...)">of</a></code><code class="DB">(<code array="var"><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code><code class="parameterName">sources</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="STATIC PUBLIC"></i><code><a href="api/psychopath.Transfer.html#of(java.util.Collection)">of</a></code><code class="DB">(<code><a aria-label="java.util.Collection 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/Collection.html">Collection</a><code class="parameters"><code>?</code><code class="extends"><code><a aria-label="psychopath.Location" href="api/psychopath.Location.html">Location</a></code></code></code></code><code class="parameterName">sources</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+				</ul>
+				<h5 class="J">Methods</h5>
+				<ul>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#keepEmptyDirectories()">keepEmptyDirectories</a></code><code class="DB">()</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#to(psychopath.Directory)">to</a></code><code class="DB">(<code><a aria-label="psychopath.Directory" href="api/psychopath.Directory.html">Directory</a></code><code class="parameterName">destination</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#mode(psychopath.Transfer.Mode)">mode</a></code><code class="DB">(<code><a aria-label="psychopath.Transfer.Mode" href="api/psychopath.Transfer.Mode.html">Mode</a></code><code class="parameterName">mode</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#move()">move</a></code><code class="DB">()</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#option(java.util.function.Function)">option</a></code><code class="DB">(<code><a aria-label="java.util.function.Function 🚀" href="https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/function/Function.html">Function</a><code class="parameters"><code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code>, <code><a aria-label="psychopath.Option" href="api/psychopath.Option.html">Option</a></code></code></code><code class="parameterName">option</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#parallel(int)">parallel</a></code><code class="DB">(<code>int</code><code class="parameterName">parallel</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#adaptive(boolean)">adaptive</a></code><code class="DB">(<code>boolean</code><code class="parameterName">adaptive</code>)</code><i class="s"><code><a aria-label="psychopath.Transfer" href="api/psychopath.Transfer.html">Transfer</a></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#cancel()">cancel</a></code><code class="DB">()</code><i class="s"><code>boolean</code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#isCancelled()">isCancelled</a></code><code class="DB">()</code><i class="s"><code>boolean</code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#progress()">progress</a></code><code class="DB">()</code><i class="s"><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.Progress" href="api/psychopath.Progress.html">Progress</a></code></code></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#report()">report</a></code><code class="DB">()</code><i class="s"><code>kiss.Signal<code class="parameters"><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></code></code></i></li>
+					<li class="KB"><i class="PUBLIC"></i><code><a href="api/psychopath.Transfer.html#run()">run</a></code><code class="DB">()</code><i class="s"><code><a aria-label="psychopath.TransferReport" href="api/psychopath.TransferReport.html">TransferReport</a></code></i></li>
+				</ul>
+			</div>
+		</aside>
+		<footer class="v">
+			<p>Powered by <a href="https://github.com/teletha/evergarden" target="_">Evergarden</a></p>
+		</footer>
+	</body>
+	<script src="root.js"></script>
+	<script src="main.js" type="module"></script>
+</html>
