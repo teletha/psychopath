@@ -200,6 +200,22 @@ public final class Transfer {
     /** The running {@link Progress}, so a caller can read it after {@link #cancel()}. */
     private volatile Progress progress;
 
+    /** The outcome of the most recent run, so a caller which watched progress can still ask what failed. */
+    private volatile TransferReport result;
+
+    /**
+     * @return The {@link TransferReport} of the most recent run, or {@code null} before one finished.
+     */
+    public TransferReport result() {
+        return result;
+    }
+
+    private TransferReport finished(TransferReport report) {
+        result = report;
+
+        return report;
+    }
+
     private Transfer(List<Route> routes) {
         if (routes == null || routes.isEmpty()) {
             throw new IllegalArgumentException("Sources are required.");
@@ -472,7 +488,7 @@ public final class Transfer {
         Progress progress = this.progress = new Progress(work.items().size(), work.bytes());
         publisher.accept(progress);
         if (stopped.getAsBoolean()) {
-            return new TransferReport(progress, List.of(), List.of(), Map.of(), true);
+            return finished(new TransferReport(progress, List.of(), List.of(), Map.of(), true));
         }
 
         List<Item> items = work.items();
@@ -488,7 +504,7 @@ public final class Transfer {
             List<Location> transferred = new ArrayList();
             List<Location> skipped = new ArrayList();
             try {
-                createDirectories(pool, gate, work.directories(), stopped, fatal);
+                createDirectories(pool, gate, work.directories(), o, stopped, fatal);
                 for (Item item : items) {
                     pool.execute(() -> {
                         Outcome outcome = transfer(item, o, gate, events, stopped);
@@ -581,8 +597,8 @@ public final class Transfer {
             failed.put(routes.get(0).source(), fatal);
         }
 
-        return new TransferReport(progress, List.copyOf(transferred), List.copyOf(skipped), Map.copyOf(failed),
-                cancelled.get());
+        return finished(new TransferReport(progress, List.copyOf(transferred), List.copyOf(skipped), Map.copyOf(failed),
+                cancelled.get()));
     }
 
     // =======================================================
@@ -642,7 +658,7 @@ public final class Transfer {
         List<Location> moved = new ArrayList();
         for (Tree tree : trees) {
             if (stopped.getAsBoolean()) {
-                return new TransferReport(progress, List.copyOf(moved), List.of(), Map.of(), true);
+                return finished(new TransferReport(progress, List.copyOf(moved), List.of(), Map.of(), true));
             }
             try {
                 Files.move(tree.from(), tree.to(), StandardCopyOption.ATOMIC_MOVE);
@@ -653,7 +669,7 @@ public final class Transfer {
             publisher.accept(progress);
         }
 
-        return new TransferReport(progress, List.copyOf(moved), List.of(), Map.of(), cancelled.get());
+        return finished(new TransferReport(progress, List.copyOf(moved), List.of(), Map.of(), cancelled.get()));
     }
 
     /** Measures the sources once, so the totals and the layout are known before anything moves. */
@@ -739,33 +755,56 @@ public final class Transfer {
     }
 
     /** Creates the destination directories, so an empty source directory is not lost on the way. */
-    private void createDirectories(ExecutorService workers, Gate gate, List<Dir> directories,
+    private void createDirectories(ExecutorService workers, Gate gate, List<Dir> directories, Option o,
             BooleanSupplier stopped, AtomicReference<Throwable> fatal) {
         if (directories.isEmpty()) {
             return;
         }
         CountDownLatch settled = new CountDownLatch(directories.size());
+        boolean replace = o.existingMode <= 2;
         for (Dir directory : directories) {
-            workers.execute(() -> {
-                try {
-                    gate.acquire();
-                    try {
-                        if (!stopped.getAsBoolean()) {
-                            Files.createDirectories(directory.to());
-                        }
-                    } finally {
-                        gate.release();
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (IOException e) {
-                    fatal.compareAndSet(null, e);
-                } finally {
-                    settled.countDown();
-                }
-            });
+            createOne(directory.to(), replace, workers, gate, stopped, fatal, settled);
         }
         await(settled);
+    }
+
+    /**
+     * Creates one directory, clearing a file which sits in its way when the mode allows replacing. A
+     * planned name can collide with an existing file, and a transfer which refused to make room would
+     * strand every file below it.
+     */
+    private void createOne(Path directory, boolean replace, ExecutorService workers, Gate gate,
+            BooleanSupplier stopped, AtomicReference<Throwable> fatal, CountDownLatch settled) {
+        workers.execute(() -> {
+            try {
+                gate.acquire();
+                try {
+                    if (!stopped.getAsBoolean()) {
+                        create(directory, replace);
+                    }
+                } finally {
+                    gate.release();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                fatal.compareAndSet(null, e);
+            } finally {
+                settled.countDown();
+            }
+        });
+    }
+
+    private static void create(Path directory, boolean replace) throws IOException {
+        try {
+            Files.createDirectories(directory);
+        } catch (FileAlreadyExistsException blocked) {
+            if (!replace || Files.isDirectory(directory)) {
+                throw blocked;
+            }
+            Files.delete(directory);
+            Files.createDirectories(directory);
+        }
     }
 
     /**

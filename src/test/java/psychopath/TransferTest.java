@@ -526,6 +526,27 @@ class TransferTest extends LocationTestHelper {
         assert two.isAbsent();
     }
 
+    /** A planned folder whose name is taken by a file is made room for, not refused. */
+    @Test
+    void aFileInTheWayOfAPlannedFolderIsClearedWhenReplacing() {
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("blocker", () -> {
+                $.file("nested", "nested");
+            });
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("blocker", "a file where a folder wants to be");
+        });
+
+        Transfer transfer = Transfer.routes(new Transfer.Route(in.directory("blocker"), out.directory("blocker")))
+                .option(o -> o.replaceExisting());
+        TransferReport report = transfer.run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert out.file("blocker/nested").text().trim().equals("nested");
+        assert transfer.result() == report;
+    }
+
     @Test
     void aRouteNamesExactlyWhereEachSourceBecomes() {
         Directory in = locateDirectory("In", $ -> {
