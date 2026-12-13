@@ -27,6 +27,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -105,8 +106,8 @@ public final class Transfer {
         SKIP
     }
 
-    /** One file to transfer, with its destination and size settled while measuring. */
-    private record Item(File source, Path from, Path to, long size) {
+    /** One file to transfer, with its destination, size and timestamp settled while measuring. */
+    private record Item(File source, Path from, Path to, long size, FileTime time) {
     }
 
     /** One directory which appears at both ends, so its shape and timestamp can be kept. */
@@ -570,7 +571,8 @@ public final class Transfer {
                 measure(from, base, scan, o, directories, items, bytes);
             } else if (Files.exists(from)) {
                 long size = size(from);
-                items.add(new Item(Locator.file(from), from, root.resolve(from.getFileName().toString()), size));
+                items.add(new Item(Locator.file(from), from, root.resolve(from.getFileName().toString()), size,
+                        time(from)));
                 bytes[0] += size;
             }
         }
@@ -605,7 +607,7 @@ public final class Transfer {
                     Path relative = base.relativize(path);
                     if (scan.accept(relative, attrs)) {
                         long size = attrs.size();
-                        items.add(new Item(Locator.file(path), path, scan.locate(relative), size));
+                        items.add(new Item(Locator.file(path), path, scan.locate(relative), size, attrs.lastModifiedTime()));
                         bytes[0] += size;
                     }
                     return FileVisitResult.CONTINUE;
@@ -754,19 +756,33 @@ public final class Transfer {
      * the file as processed without moving a byte, exactly as {@code CymaticScan} does.
      */
     private Existing existing(Item item, Option o) throws IOException {
-        return o.canReplace(item.from(), item.to()) ? Existing.WRITE : Existing.SKIP;
+        // The default mode replaces whatever is there, so asking the destination first is a round trip
+        // a share would charge for every single file.
+        return o.existingMode == 0 || o.canReplace(item.from(), item.to()) ? Existing.WRITE : Existing.SKIP;
     }
 
+    /**
+     * <p>
+     * Sends one file by the cheapest route for the pair of providers involved. Between two real file
+     * systems a chunked loop beats {@link Files#copy}, which pays for more than the bytes on a share;
+     * a large file goes further with its reads and writes overlapping. Anything else (an archive on
+     * either side) is left to the provider, which knows how to stage its own entries.
+     * </p>
+     */
     private long copy(Item item, LinkedBlockingQueue<Object> events) throws IOException {
-        return Volumes.onDisk(item.from()) && Volumes.onDisk(item.to()) && item.size() >= PIPELINE_THRESHOLD
-                ? copyPipelined(item, events)
-                : copyInline(item, events);
+        if (!Volumes.onDisk(item.from()) || !Volumes.onDisk(item.to())) {
+            Files.copy(item.from(), item.to(), StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
+            publish(events, item, item.size());
+
+            return item.size();
+        }
+        return item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, events) : copyInline(item, events);
     }
 
     /** Copies a file chunk by chunk, publishing every chunk. */
     private long copyInline(Item item, LinkedBlockingQueue<Object> events) throws IOException {
         long total = 0;
-        ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE);
+        ByteBuffer buffer = buffer();
         try (FileChannel input = FileChannel.open(item.from(), StandardOpenOption.READ);
                 FileChannel output = open(item.to())) {
             while (true) {
@@ -786,9 +802,25 @@ public final class Transfer {
         } catch (ClosedByInterruptException e) {
             throw new IOException("The transfer is cancelled.", e);
         }
-        keepTime(item.from(), item.to());
+        keepTime(item);
 
         return total;
+    }
+
+    /**
+     * A working buffer for this worker. Handing out a megabyte per file is waste a share makes the
+     * caller pay for, so a worker keeps one buffer for as long as it runs.
+     */
+    private static final ThreadLocal<ByteBuffer> working = new ThreadLocal();
+
+    private static ByteBuffer buffer() {
+        ByteBuffer buffer = working.get();
+        if (buffer == null) {
+            buffer = ByteBuffer.allocate(BUFFER_SIZE);
+            working.set(buffer);
+        }
+
+        return buffer;
     }
 
     /**
@@ -815,6 +847,7 @@ public final class Transfer {
         long written = 0;
         try (FileChannel output = open(item.to())) {
             while (true) {
+                checkCancelled();
                 Object buffer = next(filled, reader);
                 if (buffer == END) {
                     break;
@@ -842,7 +875,7 @@ public final class Transfer {
         if (error != null) {
             throw asIOException(error);
         }
-        keepTime(item.from(), item.to());
+        keepTime(item);
 
         return written;
     }
@@ -1064,6 +1097,29 @@ public final class Transfer {
             Files.setLastModifiedTime(to, Files.getLastModifiedTime(from));
         } catch (IOException | UnsupportedOperationException ignored) {
             // Some providers refuse the timestamp; the bytes are what matters.
+        }
+    }
+
+    /**
+     * Restores the timestamp the source carried when the tree was measured, which saves the question
+     * a share would otherwise be asked per file.
+     */
+    private static void keepTime(Item item) {
+        if (item.time() == null) {
+            return;
+        }
+        try {
+            Files.setLastModifiedTime(item.to(), item.time());
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // Some providers refuse the timestamp; the bytes are what matters.
+        }
+    }
+
+    private static FileTime time(Path path) {
+        try {
+            return Files.getLastModifiedTime(path);
+        } catch (IOException e) {
+            return null;
         }
     }
 
