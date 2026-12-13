@@ -9,7 +9,11 @@
  */
 package psychopath;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -105,6 +109,43 @@ class TransferTest extends LocationTestHelper {
         assertMonotonic(marks);
         assert marks.get(marks.size() - 1).done() == total;
         assert out.file("In/big").size() == total;
+    }
+
+    /**
+     * A single file has nothing to run in parallel, so it goes across on one worker on the calling
+     * thread. The totals and the final state must hold there as they do with a pool; how many steps the
+     * bar takes between them depends on how slow the storage is, which
+     * {@code TransferBenchmarkTest} measures against a share.
+     */
+    @Test
+    void oneFileAtATimeStillAccountsForEveryByte() {
+        int size = 8 * 1024 * 1024;
+        Path here = Path.of(System.getProperty("java.io.tmpdir"), "psychopath-single-stream-" + System.nanoTime());
+        try {
+            Files.createDirectories(here.resolve("src"));
+            Files.write(here.resolve("src/bulk.bin"), new byte[size]);
+            Directory in = Locator.directory(here.resolve("src"));
+            Directory out = Locator.directory(here.resolve("dst"));
+
+            List<Mark> marks = marks(Transfer.of(in).to(out).parallel(1).adaptive(false));
+
+            assert marks.size() >= 2 : "an opening and a closing event at least : " + marks;
+            assertMonotonic(marks);
+            assert marks.get(0).done() == 0;
+            assert marks.get(marks.size() - 1).done() == size;
+            // The classic allocation keeps the departure name, which lands the file under it.
+            assert out.file("src/bulk.bin").size() == size;
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            try (var tree = Files.walk(here)) {
+                for (Path path : tree.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(path);
+                }
+            } catch (IOException ignored) {
+                // A leftover scratch folder is not worth failing a test for.
+            }
+        }
     }
 
     @Test

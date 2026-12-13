@@ -1318,6 +1318,8 @@ public final class Transfer {
 
         private int finished;
 
+        private long lastPublish;
+
         Flow(Progress progress, Publisher publisher, List<Location> transferred, List<Location> skipped,
                 Map<Location, Throwable> failed, AtomicReference<Throwable> fatal, Object announcing) {
             this.progress = progress;
@@ -1338,6 +1340,12 @@ public final class Transfer {
                 landed.merge(chunk.item(), chunk.bytes(), Long::sum);
                 inFlight += chunk.bytes();
                 progress.inflight(inFlight);
+                // A large file is worth watching move, but not for every megabyte of it.
+                long now = System.nanoTime();
+                if (now - lastPublish >= REPORT_INTERVAL) {
+                    publish();
+                    lastPublish = now;
+                }
 
                 return false;
             }
@@ -1349,6 +1357,7 @@ public final class Transfer {
                 settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
                 progress.inflight(inFlight);
                 publish();
+                lastPublish = System.nanoTime();
 
                 return true;
             }
@@ -1373,7 +1382,6 @@ public final class Transfer {
      */
     private void pump(Flow flow, LinkedBlockingQueue<Object> events, CountDownLatch settled, int total,
             BooleanSupplier stopped) {
-        long lastReport = System.nanoTime();
         while (flow.finished < total) {
             Object event;
             try {
@@ -1384,18 +1392,11 @@ public final class Transfer {
             }
             if (event != null) {
                 flow.accept(event);
-                lastReport = System.nanoTime();
             } else if (settled.getCount() == 0) {
                 break;
             } else if (stopped.getAsBoolean()) {
                 await(settled);
                 break;
-            } else {
-                long now = System.nanoTime();
-                if (now - lastReport >= REPORT_INTERVAL) {
-                    flow.publish();
-                    lastReport = now;
-                }
             }
         }
         await(settled);

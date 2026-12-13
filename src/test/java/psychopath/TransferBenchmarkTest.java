@@ -160,6 +160,8 @@ class TransferBenchmarkTest {
         long elapsed = time(() -> Transfer.of(Locator.directory(scratch)).to(Locator.directory(destination()))
                 .parallel(parallel).progress().to(ignored -> reports[0]++));
         record(String.format("   %s : %6.1f MB/s, %d progress reports", "engine", rate(corpus, elapsed), reports[0]));
+        // One file at a time still has to stream a large file's bytes, not announce it once at the end.
+        assert reports[0] > corpus / 1024 / 1024 / 4 : "the bar should move by bytes, saw " + reports[0];
     }
 
     /** A large file crossing stores must report bytes as it goes, not finish in one silent step. */
@@ -173,7 +175,7 @@ class TransferBenchmarkTest {
                     .progress().to(ignored -> reports[0]++));
             record(String.format("   %s : %6.1f MB/s, %d progress reports, source left = %s", "engine move",
                     rate(LARGE_SIZE, elapsed), reports[0], Files.exists(local)));
-            assert reports[0] > 1 : "the bar must keep moving during a cross-store move";
+            assert reports[0] > 10 : "the bar must keep moving during a cross-store move, saw " + reports[0];
             assert Files.notExists(local) : "a move leaves nothing behind";
         } finally {
             Files.deleteIfExists(local);
