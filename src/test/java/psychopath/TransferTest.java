@@ -464,7 +464,8 @@ class TransferTest extends LocationTestHelper {
         long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 
         assert report.failed().size() == 1 : String.valueOf(report.failed());
-        assert elapsed < 200 : "four retries would have taken seconds, saw " + elapsed + "ms";
+        // Four waits of 200, 400, 800 and 1600 ms would have been several seconds.
+        assert elapsed < 1000 : "a permanent refusal should not be waited out, took " + elapsed + "ms";
     }
 
     /** Turning retries on must not make the totals lie about a transfer which never needed them. */

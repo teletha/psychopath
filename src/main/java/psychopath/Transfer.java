@@ -160,6 +160,9 @@ public final class Transfer {
     /** The shortest gap between two byte-level progress events. (nano) */
     private static final long REPORT_INTERVAL = 50L * 1000 * 1000;
 
+    /** How many files may exhaust their retries before the rest stop waiting too. */
+    private static final int GIVE_UP = 3;
+
     /** How often an adaptive transfer reconsiders its worker count. (milli) */
     private static final long TUNING_INTERVAL = 1200L;
 
@@ -263,6 +266,9 @@ public final class Transfer {
 
     /** Bytes which have landed so far, used to judge whether more workers help. */
     private final AtomicLong arrived = new AtomicLong();
+
+    /** Files which used up their retries, so the ones after them need not try as hard. */
+    private final AtomicInteger exhausted = new AtomicInteger();
 
     /** The running {@link Progress}, so a caller can read it after {@link #cancel()}. */
     private volatile Progress progress;
@@ -604,6 +610,8 @@ public final class Transfer {
         };
         Option o = option.apply(new Option());
         Path root = destination == null ? null : destination.directory(o.allocator.toString()).path;
+        exhausted.set(0);
+        arrived.set(0);
         if (root == null && routes.stream().anyMatch(route -> route.target() == null)) {
             throw new IllegalStateException("A destination is required.");
         }
@@ -1097,7 +1105,14 @@ public final class Transfer {
                             break;
                         } catch (Throwable e) {
                             error = e;
-                            if (attempt >= retry || permanent(e) || !wait(attempt)) {
+                            if (permanent(e) || exhausted.get() >= GIVE_UP) {
+                                // Either it would answer the same way tomorrow, or so many files have
+                                // already failed here that waiting this one out is not the caller's
+                                // best use of the time.
+                                break;
+                            }
+                            if (attempt >= retry || !wait(attempt)) {
+                                exhausted.incrementAndGet();
                                 break;
                             }
                             // The bytes of an unfinished attempt are taken back before the file starts
