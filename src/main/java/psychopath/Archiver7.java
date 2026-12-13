@@ -62,7 +62,7 @@ class Archiver7 {
     }
 
     /** Returns the native handler for an additional read-only archive suffix. */
-    private static ArchiveFormat readOnlyFormat(Path path) {
+    static ArchiveFormat readOnlyFormat(Path path) {
         if (path.getFileName() == null) return null;
         String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
         if (name.endsWith(".cab")) return ArchiveFormat.CAB;

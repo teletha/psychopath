@@ -85,6 +85,35 @@ public class File extends Location<File> {
     }
 
     /**
+     * <p>
+     * Whether entries can be added to, renamed inside or removed from this archive.
+     * </p>
+     * <p>
+     * The ZIP family is written through the JDK's own provider; 7z and an uncompressed TAR through the
+     * native writer, which re-packs a compressed TAR where its codec allows it. The browse-only views
+     * (RAR, CAB, CPIO, LZH) hold still. The archive is not opened, so an absent file answers
+     * {@code false}.
+     * </p>
+     *
+     * @return
+     */
+    public boolean archiveWritable() {
+        Path name = path.getFileName();
+        if (name == null || !isPresent()) {
+            return false;
+        }
+        Tarball codec = Tarball.of(path);
+        if (codec != null) {
+            return codec.writable();
+        }
+        if (Archiver7.readOnlyFormat(path) != null) {
+            return false;
+        }
+
+        return !name.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".rar");
+    }
+
+    /**
      * {@inheritDoc}
      */
     @Override

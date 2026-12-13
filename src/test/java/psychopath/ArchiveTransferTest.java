@@ -149,6 +149,20 @@ class ArchiveTransferTest extends LocationTestHelper {
     }
 
     @Test
+    void writableFormatsAreTheOnesTheProvidersCanRepack() {
+        // The answer comes from the name and the file, without mounting anything.
+        assert locateFile("album.zip", "x").archiveWritable();
+        assert locateFile("album.7z", "x").archiveWritable();
+        assert locateFile("album.tar", "x").archiveWritable();
+        assert locateFile("album.tar.gz", "x").archiveWritable();
+        assert !locateFile("album.rar", "x").archiveWritable();
+        assert !locateFile("album.cab", "x").archiveWritable();
+        assert !locateFile("album.lzh", "x").archiveWritable();
+        assert !locateFile("album.tar.lzma", "x").archiveWritable();
+        assert !locateAbsent("nowhere.zip").archiveWritable();
+    }
+
+    @Test
     void aMoveOutOfAnArchiveNeverClaimsWhatItDidNotDo() throws IOException {
         File archive = locateFile("sealed.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive.path))) {
