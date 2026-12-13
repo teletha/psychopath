@@ -555,6 +555,23 @@ class TransferTest extends LocationTestHelper {
     }
 
     /** Several files at once are counted as in progress, which is what a moving bar needs to say. */
+    /** With several files moving, the one named is the one which has been at it longest. */
+    @Test
+    void theLongestRunningFileKeepsTheName() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("big.bin", "x".repeat(16 * 1024 * 1024));
+            $.file("quick.bin", "x".repeat(64 * 1024));
+        });
+        Directory out = locateDirectory("Out");
+
+        List<Mark> marks = marks(Transfer.of(in).to(out).parallel(2).adaptive(false));
+
+        // Once the short one has landed, naming it would suggest the transfer is finished with it.
+        assert marks.stream().anyMatch(mark -> mark.files() >= 1 && "big.bin".equals(mark.name()))
+                : "the slow file should stay named while it moves : " + marks;
+        assert marks.get(marks.size() - 1).files() == 2;
+    }
+
     @Test
     void filesInFlightAreCounted() {
         Directory in = locateDirectory("In", $ -> {

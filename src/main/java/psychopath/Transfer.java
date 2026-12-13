@@ -1423,6 +1423,9 @@ public final class Transfer {
         /** Bytes published for a file which never finished, so cancelling or failing halfway does not take them back. */
         private final Map<Item, Long> landed = new HashMap();
 
+        /** Files taken up and not settled yet, in the order they were started. */
+        private final Map<Item, Boolean> running = new LinkedHashMap();
+
         private long inFlight;
 
         private int inFlightFiles;
@@ -1448,9 +1451,12 @@ public final class Transfer {
          */
         boolean accept(Object event) {
             if (event instanceof Start start) {
-                // The name changes what the bar means, so it is worth telling about at once.
-                inFlightFiles++;
-                progress.location = start.item().source();
+                // The name changes what the bar means, so it is worth telling about at once. Several
+                // files can be moving at once; the one which has been at it longest is the one a
+                // caller wants named, because it is the one about to finish.
+                running.put(start.item(), Boolean.TRUE);
+                inFlightFiles = running.size();
+                progress.location = current();
                 progress.inflightFiles(inFlightFiles);
                 publish();
                 lastPublish = System.nanoTime();
@@ -1481,12 +1487,15 @@ public final class Transfer {
             }
             if (event instanceof Outcome outcome) {
                 finished++;
-                inFlightFiles = Math.max(0, inFlightFiles - 1);
-                progress.inflightFiles(inFlightFiles);
+                running.remove(outcome.item());
+                inFlightFiles = running.size();
                 long partial = landed.getOrDefault(outcome.item(), 0L);
                 landed.remove(outcome.item());
                 inFlight = Math.max(0, inFlight - partial);
                 settle(progress, outcome, Math.max(partial, outcome.bytes()), transferred, skipped, failed, fatal);
+                // With work still going, name that rather than the file which just landed.
+                progress.location = current();
+                progress.inflightFiles(inFlightFiles);
                 progress.inflight(inFlight);
                 publish();
                 lastPublish = System.nanoTime();
@@ -1497,6 +1506,15 @@ public final class Transfer {
             return false;
         }
 
+        /** The file to name: the oldest still moving, or the last one which settled when none are. */
+        private Location current() {
+            for (Item item : running.keySet()) {
+                return item.source();
+            }
+
+            return progress.location;
+        }
+
         void publish() {
             synchronized (announcing) {
                 publisher.accept(progress);
@@ -1504,6 +1522,7 @@ public final class Transfer {
         }
 
         void finish() {
+            running.clear();
             inFlightFiles = 0;
             progress.inflightFiles(0);
             progress.inflight(0);
