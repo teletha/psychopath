@@ -115,7 +115,7 @@ public final class Transfer {
     }
 
     /** The measured work: directories to create, files to transfer, and the byte total. */
-    private record Work(List<Dir> directories, List<Item> items, long bytes, Set<Path> roots) {
+    private record Work(List<Dir> directories, List<Item> items, long bytes, Set<Path> kept) {
     }
 
     /** A chunk of bytes which moved for one file. */
@@ -676,7 +676,7 @@ public final class Transfer {
     private Work measure(Option o, List<Entry> entries) {
         List<Dir> directories = new ArrayList();
         List<Item> items = new ArrayList();
-        Set<Path> roots = new HashSet();
+        Set<Path> kept = new HashSet();
         long[] bytes = new long[1];
 
         for (Entry entry : entries) {
@@ -688,7 +688,10 @@ public final class Transfer {
                 // The walk maps a directory onto its own destination root without visiting that root,
                 // so it has to be asked for here or the first file would land nowhere.
                 directories.add(new Dir(null, scan.root));
-                roots.add(from);
+                if (!entry.planned() && entry.strip() > 0) {
+                    // Stripping means the contents were asked for, so the emptied shell stays.
+                    kept.add(from);
+                }
                 measure(from, base, scan, o, directories, items, bytes);
             } else if (Files.exists(from)) {
                 long size = size(from);
@@ -707,7 +710,7 @@ public final class Transfer {
                 .thenComparing(item -> item.from().toString()));
         directories.sort(Comparator.comparingInt(dir -> dir.to().getNameCount()));
 
-        return new Work(List.copyOf(directories), List.copyOf(items), bytes[0], Set.copyOf(roots));
+        return new Work(List.copyOf(directories), List.copyOf(items), bytes[0], Set.copyOf(kept));
     }
 
     private void measure(Path source, Path base, Scan scan, Option o, List<Dir> directories, List<Item> items,
@@ -827,7 +830,7 @@ public final class Transfer {
                 // A folder the plan asked for is meant to hold its files, not to be tidied away.
                 continue;
             }
-            if (mode == Mode.MOVE && !(o.strip > 0 && work.roots().contains(dir.from()))) {
+            if (mode == Mode.MOVE && !work.kept().contains(dir.from())) {
                 deleteIfEmpty(dir.from());
             }
             keepTime(dir.from(), dir.to());
