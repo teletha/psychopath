@@ -19,6 +19,7 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -86,6 +87,21 @@ final class Volumes {
     }
 
     /**
+     * The file store a path sits on, resolved like {@link #renameable} through its closest existing
+     * ancestor, or {@code null} where the provider cannot name one.
+     *
+     * @param path A path to test.
+     * @return
+     */
+    static FileStore fileStore(Path path) {
+        try {
+            return Files.getFileStore(root(path));
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
      * Whether the path sits on a network location, where latency and not bandwidth is the limit.
      *
      * @param path A path to test.
@@ -129,7 +145,7 @@ final class Volumes {
      * simply stays absent and {@link #remote(Path)} falls back to the literal UNC test.
      */
     private static MethodHandle bindDriveType() {
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+        if (!windows()) {
             return null;
         }
         try {
@@ -141,8 +157,12 @@ final class Volumes {
         }
     }
 
+    static boolean windows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+    }
+
     /** Allocates a NUL-terminated UTF-16 string, the {@code LPCWSTR} Win32 expects. */
-    private static MemorySegment wide(Arena arena, String text) {
+    static MemorySegment wide(Arena arena, String text) {
         MemorySegment string = arena.allocate((long) (text.length() + 1) * Character.BYTES, 2);
         for (int index = 0; index < text.length(); index++) {
             string.set(JAVA_CHAR, (long) index * Character.BYTES, text.charAt(index));

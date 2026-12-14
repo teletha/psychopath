@@ -10,6 +10,7 @@
 package psychopath;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -741,6 +743,10 @@ public final class Transfer {
         if (fatal.get() == null) {
             Flow flow = new Flow(progress, publisher, transferred, skipped, failed, fatal, announcing, watching);
             Gate gate = new Gate(Math.max(1, Math.min(workers, items.size())), workers);
+            // The automatic worker count no longer serializes a whole batch around one large
+            // unbuffered copy: those copies alone are throttled, per volume, inside move(). An
+            // explicit parallel count is the caller's own call, so it is left unthrottled.
+            UnbufferedGate unbuffered = new UnbufferedGate(parallel == 0 && o.parallel == 0);
             try {
                 if (workers == 1) {
                     // One file after another, on the thread which asked for the transfer: no pool to
@@ -748,11 +754,11 @@ public final class Transfer {
                     // files costs what a handful of files costs.
                     createDirectories(gate, work.directories(), o, stopped, fatal);
                     for (Item item : items) {
-                        transfer(item, o, gate, flow::accept, stopped, announce);
+                        transfer(item, o, gate, unbuffered, flow::accept, stopped, announce);
                     }
                     flow.finish();
                 } else {
-                    runPool(workers, gate, flow, items, work.directories(), o, stopped, announce, fatal);
+                    runPool(workers, gate, unbuffered, flow, items, work.directories(), o, stopped, announce, fatal);
                 }
             } finally {
                 gate.wake();
@@ -769,16 +775,17 @@ public final class Transfer {
      * Runs the files through a pool and drains their events here, so several files travel at once while
      * the progress a caller sees still arrives one record at a time.
      */
-    private void runPool(int workers, Gate gate, Flow flow, List<Item> items, List<Dir> directories, Option o,
-            BooleanSupplier stopped, Consumer<Location> announce, AtomicReference<Throwable> fatal) {
+    private void runPool(int workers, Gate gate, UnbufferedGate unbuffered, Flow flow, List<Item> items,
+            List<Dir> directories, Option o, BooleanSupplier stopped, Consumer<Location> announce,
+            AtomicReference<Throwable> fatal) {
         ExecutorService pool = Executors.newFixedThreadPool(workers, named("Transfer"));
         LinkedBlockingQueue<Object> events = new LinkedBlockingQueue();
         CountDownLatch settled = new CountDownLatch(items.size());
         try {
             createDirectories(pool, gate, directories, o, stopped, fatal);
-            for (Item item : items) {
+            for (Item item : submissionOrder(items, unbuffered)) {
                 pool.execute(() -> {
-                    transfer(item, o, gate, events::add, stopped, announce);
+                    transfer(item, o, gate, unbuffered, events::add, stopped, announce);
                     settled.countDown();
                 });
             }
@@ -790,6 +797,37 @@ public final class Transfer {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    /**
+     * The order files are handed to the pool. In the automatic, largest-first scheduling the files
+     * which would only wait behind their volume's unbuffered slot come first in line, so without
+     * this every worker could be parked on that slot while the small files behind them never start.
+     * One candidate per volume leads, the ordinary files follow, and the rest of the candidates
+     * come last: by the time a worker reaches them, the slot is the only work left. The classic
+     * order is left alone.
+     */
+    private List<Item> submissionOrder(List<Item> items, UnbufferedGate unbuffered) {
+        if (classic || !unbuffered.enabled) {
+            return items;
+        }
+        List<Item> first = new ArrayList();
+        List<Item> ordinary = new ArrayList();
+        List<Item> deferred = new ArrayList();
+        Set<Object> volumes = new HashSet();
+        for (Item item : items) {
+            if (!WindowsFileCopy.candidate(item.from(), item.to(), item.size())) {
+                ordinary.add(item);
+            } else if (volumes.add(UnbufferedGate.volume(item.from()))) {
+                first.add(item);
+            } else {
+                deferred.add(item);
+            }
+        }
+        first.addAll(ordinary);
+        first.addAll(deferred);
+
+        return first;
     }
 
     /**
@@ -1168,8 +1206,8 @@ public final class Transfer {
     // Running
     // =======================================================
     /** Transfers one file, trying it again if the storage shrugged, and never throwing into the pool. */
-    private void transfer(Item item, Option o, Gate gate, Sink sink, BooleanSupplier stopped,
-            Consumer<Location> announce) {
+    private void transfer(Item item, Option o, Gate gate, UnbufferedGate unbuffered, Sink sink,
+            BooleanSupplier stopped, Consumer<Location> announce) {
         long bytes = 0;
         boolean skipped = false;
         Throwable error = null;
@@ -1194,7 +1232,11 @@ public final class Transfer {
                             if (existing(item, o) == Existing.SKIP) {
                                 skipped = true;
                             } else {
-                                bytes = move(item, sink);
+                                bytes = move(item, o, unbuffered, sink, stopped);
+                                if (bytes < 0) {
+                                    skipped = true;
+                                    bytes = 0;
+                                }
                             }
                             error = null;
                             break;
@@ -1261,7 +1303,32 @@ public final class Transfer {
      * Sends one file, keeping the rename fast path for a move on the same volume and publishing every
      * chunk of a copy.
      */
-    private long move(Item item, Sink sink) throws IOException {
+    private long move(Item item, Option option, UnbufferedGate unbuffered, Sink sink, BooleanSupplier stopped)
+            throws IOException {
+        if (mode == Mode.COPY) {
+            // Only the unbuffered copy itself takes the volume's slot, and only for the attempt: a
+            // fallback to the ordinary stream below releases it again, so the other files in the
+            // batch keep travelling on their own workers.
+            Semaphore slot = unbuffered.acquire(item.from(), item.to(), item.size(), stopped);
+            try {
+                try {
+                    long copied = WindowsFileCopy.copy(item.from(), item.to(), item.size(), option.existingMode < 3,
+                            stopped, bytes -> publish(sink, item, bytes));
+                    if (copied >= 0) {
+                        return copied;
+                    }
+                } catch (FileAlreadyExistsException collision) {
+                    if (option.existingMode == 3) {
+                        return -1;
+                    }
+                    throw collision;
+                } catch (InterruptedIOException e) {
+                    throw new Cancelled();
+                }
+            } finally {
+                unbuffered.release(slot);
+            }
+        }
         if (mode == Mode.MOVE && Volumes.renameable(item.from(), item.to())) {
             try {
                 Files.move(item.from(), item.to(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -1743,6 +1810,9 @@ public final class Transfer {
         // The builder answers first, then the option the caller brought, then what the storage suggests.
         int wanted = parallel > 0 ? parallel : o.parallel;
         if (wanted == 0) {
+            // A large local file which qualifies for the unbuffered Win32 copy does not serialize
+            // the batch any more: UnbufferedGate lets one such copy feed a volume at a time while
+            // the rest of the files travel on this pool.
             wanted = remote(items) ? 8 : 4;
         }
 
@@ -1897,6 +1967,74 @@ public final class Transfer {
             }
 
             return root.resolve(relative.toString());
+        }
+    }
+
+    /**
+     * <p>
+     * Lets one unbuffered Win32 copy feed a volume at a time, without serializing the files around
+     * it. The copies bypass the cache and expose their access pattern straight to the device, and
+     * the gated copies read and write the same volume, so two at once interleave their reads and
+     * writes and give back the sequentiality the unbuffered route exists for. Other volumes, and
+     * every ordinary buffered copy, are untouched.
+     * </p>
+     * <p>
+     * Only the automatic worker count is throttled this way. A caller who states a parallel count
+     * has made the trade-off themselves, so {@link #acquire} is then a no-op.
+     * </p>
+     */
+    static final class UnbufferedGate {
+
+        private final boolean enabled;
+
+        private final Map<Object, Semaphore> slots = new ConcurrentHashMap<>();
+
+        UnbufferedGate(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * Takes the volume's slot for one unbuffered copy attempt, or returns {@code null} when the
+         * file will not take that route (or throttling is off) and nothing needs releasing.
+         */
+        Semaphore acquire(Path from, Path to, long size, BooleanSupplier stopped) throws IOException {
+            if (!enabled || !WindowsFileCopy.candidate(from, to, size)) {
+                return null;
+            }
+            Semaphore slot = slots.computeIfAbsent(volume(from), ignored -> new Semaphore(1, true));
+            try {
+                while (!slot.tryAcquire(POLL_TIMEOUT, TimeUnit.MILLISECONDS)) {
+                    if (stopped.getAsBoolean()) {
+                        throw new Cancelled();
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new Cancelled();
+            }
+            if (stopped.getAsBoolean()) {
+                slot.release();
+                throw new Cancelled();
+            }
+
+            return slot;
+        }
+
+        void release(Semaphore slot) {
+            if (slot != null) {
+                slot.release();
+            }
+        }
+
+        /** The identity a volume is throttled by: its file store, or its root where none can be named. */
+        private static Object volume(Path from) {
+            var store = Volumes.fileStore(from);
+            if (store != null) {
+                return store;
+            }
+            Path root = from.toAbsolutePath().getRoot();
+
+            return root == null ? from.toAbsolutePath() : root;
         }
     }
 

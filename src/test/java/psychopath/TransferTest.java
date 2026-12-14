@@ -10,13 +10,20 @@
 package psychopath;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.Semaphore;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests for {@link Transfer}, the measured and byte-reporting copy and move engine.
@@ -113,6 +120,117 @@ class TransferTest extends LocationTestHelper {
         assertMonotonic(marks);
         assert marks.get(marks.size() - 1).done() == total;
         assert out.file("In/big").size() == total;
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void largeLocalCopyKeepsAnExistingDestinationWhenCancelled(@TempDir Path directory) throws IOException {
+        Path source = directory.resolve(".").resolve("large.bin");
+        Path target = Files.writeString(directory.resolve("copy.bin"), "original");
+        long size = 64L * 1024 * 1024;
+        try (var output = Files.newByteChannel(source, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            output.position(size - 1);
+            output.write(ByteBuffer.wrap(new byte[] {42}));
+        }
+        assert WindowsFileCopy.candidate(source, target, size);
+
+        Transfer.Route route = new Transfer.Route(Locator.file(source), Locator.file(target));
+        Transfer cancelled = Transfer.routes(List.of(route));
+        cancelled.progress().to(progress -> {
+            if (progress.completedFiles() == 0 && progress.completedSize() > 0) {
+                cancelled.cancel();
+            }
+        });
+        assert cancelled.result().cancelled();
+        assert Files.readString(target).equals("original");
+
+        Transfer successful = Transfer.routes(List.of(route));
+        List<Mark> marks = marks(successful);
+        assert successful.result().isComplete();
+        assert marks.getLast().done() == size;
+        assertMonotonic(marks);
+        assert Files.mismatch(source, target) == -1;
+        try (var files = Files.list(directory)) {
+            assert files.count() == 2;
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unbufferedGateSerializesOneVolumeButNotAnother() throws IOException {
+        long size = 64L * 1024 * 1024;
+        List<Path> roots = new ArrayList<>();
+        FileSystems.getDefault().getRootDirectories().forEach(roots::add);
+        assert !roots.isEmpty();
+
+        // The paths need not exist: candidacy is settled from the root, size and drive type alone.
+        Path from = roots.get(0).resolve("psychopath-gate-large.bin");
+        Path to = roots.get(0).resolve("psychopath-gate-large-copy.bin");
+        assert WindowsFileCopy.candidate(from, to, size);
+
+        Transfer.UnbufferedGate gate = new Transfer.UnbufferedGate(true);
+        Semaphore first = gate.acquire(from, to, size, () -> false);
+        assert first != null;
+
+        // A second copy on the same volume cannot take the slot while the first holds it. The
+        // stopped check turns the wait into a fast refusal instead of blocking this test.
+        boolean refused = false;
+        try {
+            gate.acquire(from, to, size, () -> true);
+        } catch (IOException e) {
+            refused = true;
+        }
+        assert refused : "the same volume must serialize its unbuffered copies";
+
+        if (roots.size() > 1) {
+            Path otherFrom = roots.get(1).resolve("psychopath-gate-large.bin");
+            Path otherTo = roots.get(1).resolve("psychopath-gate-large-copy.bin");
+            if (WindowsFileCopy.candidate(otherFrom, otherTo, size)) {
+                Semaphore other = gate.acquire(otherFrom, otherTo, size, () -> false);
+                assert other != null : "another volume must not wait behind the first";
+                gate.release(other);
+            }
+        }
+
+        gate.release(first);
+        Semaphore again = gate.acquire(from, to, size, () -> false);
+        assert again != null : "releasing the slot must let the next copy on the volume in";
+        gate.release(again);
+
+        assert new Transfer.UnbufferedGate(false).acquire(from, to, size, () -> false) == null
+                : "an explicit parallel count leaves the unbuffered copies unthrottled";
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void mixedLargeAndSmallCopiesFinishUnderAutomaticParallel(@TempDir Path directory) throws IOException {
+        Path in = Files.createDirectories(directory.resolve("in"));
+        Path out = directory.resolve("out");
+        long size = 64L * 1024 * 1024;
+        for (int index = 0; index < 2; index++) {
+            try (var output = Files.newByteChannel(in.resolve("large" + index + ".bin"),
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                output.position(size - 1);
+                output.write(ByteBuffer.wrap(new byte[] {(byte) (42 + index)}));
+            }
+        }
+        for (int index = 0; index < 8; index++) {
+            Files.writeString(in.resolve("small" + index + ".txt"), "small " + index);
+        }
+
+        // No parallel count stated: the batch keeps the automatic pool, the two large copies take
+        // the unbuffered slot one after another, and the small files travel alongside them.
+        TransferReport report = Transfer.of(Locator.directory(in)).to(Locator.directory(out))
+                .adaptive(false)
+                .run();
+
+        assert report.isComplete() : report.failed();
+        assert report.transferred().size() == 10;
+        for (int index = 0; index < 2; index++) {
+            assert Files.mismatch(in.resolve("large" + index + ".bin"),
+                    out.resolve("in").resolve("large" + index + ".bin")) == -1;
+        }
+        assert Files.readString(out.resolve("in").resolve("small7.txt")).equals("small 7");
     }
 
     /**
