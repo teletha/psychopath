@@ -362,6 +362,43 @@ public final class Transfer {
         return List.copyOf(units);
     }
 
+    /**
+     * A bounded snapshot of a running transfer, for a view which only lists a few entries while the
+     * rest is shown as a count. At most {@code perStateLimit} entries are built for each state.
+     *
+     * @param total All files in the transfer.
+     * @param done Files which reached {@link Unit.State#DONE}.
+     * @param skipped Files left alone because the destination already had them.
+     * @param units The bounded entries.
+     */
+    public record Units(List<Unit> units, int total, int done, int skipped) {
+    }
+
+    /**
+     * Takes a bounded snapshot of the running transfer without building a record for every queued
+     * file. The totals still describe the whole transfer.
+     *
+     * @param perStateLimit Most entries to include for each state.
+     * @return The bounded snapshot.
+     */
+    public Units units(int perStateLimit) {
+        List<Watch> watching = this.watching;
+        int limit = Math.max(0, perStateLimit);
+        int[] counts = new int[Unit.State.values().length];
+        List<Unit> units = new ArrayList(Math.min(watching.size(), limit * counts.length));
+        for (Watch watch : watching) {
+            Unit.State state = watch.state;
+            int index = state.ordinal();
+            counts[index]++;
+            if (counts[index] <= limit) {
+                units.add(watch.unit());
+            }
+        }
+
+        return new Units(List.copyOf(units), watching.size(), counts[Unit.State.DONE.ordinal()],
+                counts[Unit.State.SKIPPED.ordinal()]);
+    }
+
     /** The running {@link Progress}, so a caller can read it after {@link #cancel()}. */
     private volatile Progress progress;
 
@@ -708,10 +745,16 @@ public final class Transfer {
             throw new IllegalStateException("A destination is required.");
         }
         List<Entry> entries = entries(o, root);
+        if (stopped.getAsBoolean()) {
+            return cancelled();
+        }
 
         if (mode == Mode.MOVE) {
             checkWritable(entries);
-            List<Tree> trees = bulkRename ? wholeTrees(entries, o) : List.of();
+            List<Tree> trees = bulkRename ? wholeTrees(entries, o, stopped) : List.of();
+            if (stopped.getAsBoolean()) {
+                return cancelled();
+            }
             if (trees.size() == entries.size() && !trees.isEmpty()) {
                 TransferReport renamed = rename(trees, publisher, stopped);
                 if (renamed != null) {
@@ -721,15 +764,18 @@ public final class Transfer {
         }
 
         if (o.sync && root != null) {
-            synchronize(o, root, entries);
+            synchronize(o, root, entries, stopped);
+            if (stopped.getAsBoolean()) {
+                return cancelled();
+            }
         }
-        Work work = measure(o, entries);
+        Work work = measure(o, entries, stopped);
         Progress progress = this.progress = new Progress(work.items().size(), work.bytes());
+        if (stopped.getAsBoolean()) {
+            return cancelled(progress);
+        }
         synchronized (announcing) {
             publisher.accept(progress);
-        }
-        if (stopped.getAsBoolean()) {
-            return finished(new TransferReport(progress, List.of(), List.of(), Map.of(), true));
         }
 
         List<Item> items = work.items();
@@ -754,6 +800,9 @@ public final class Transfer {
                     // files costs what a handful of files costs.
                     createDirectories(gate, work.directories(), o, stopped, fatal);
                     for (Item item : items) {
+                        if (stopped.getAsBoolean()) {
+                            break;
+                        }
                         transfer(item, o, gate, unbuffered, flow::accept, stopped, announce);
                     }
                     flow.finish();
@@ -771,6 +820,14 @@ public final class Transfer {
         return report(progress, List.of(), List.of(), failed, fatal.get());
     }
 
+    private TransferReport cancelled() {
+        return cancelled(this.progress = new Progress(0, 0L));
+    }
+
+    private TransferReport cancelled(Progress progress) {
+        return finished(new TransferReport(progress, List.of(), List.of(), Map.of(), true));
+    }
+
     /**
      * Runs the files through a pool and drains their events here, so several files travel at once while
      * the progress a caller sees still arrives one record at a time.
@@ -783,16 +840,30 @@ public final class Transfer {
         CountDownLatch settled = new CountDownLatch(items.size());
         try {
             createDirectories(pool, gate, directories, o, stopped, fatal);
-            for (Item item : submissionOrder(items, unbuffered)) {
+            List<Item> order = submissionOrder(items, unbuffered);
+            int submitted = 0;
+            for (Item item : order) {
+                if (stopped.getAsBoolean()) {
+                    break;
+                }
                 pool.execute(() -> {
                     transfer(item, o, gate, unbuffered, events::add, stopped, announce);
                     settled.countDown();
                 });
+                submitted++;
             }
-            Thread tuner = adaptive ? tune(gate) : null;
-            pump(flow, events, settled, items.size(), stopped);
-            if (tuner != null) {
-                tuner.interrupt();
+            for (int index = submitted; index < order.size(); index++) {
+                settled.countDown();
+            }
+            if (stopped.getAsBoolean()) {
+                terminate(pool);
+                flow.finish();
+            } else {
+                Thread tuner = adaptive ? tune(gate) : null;
+                pump(flow, events, settled, items.size(), stopped, pool);
+                if (tuner != null) {
+                    tuner.interrupt();
+                }
             }
         } finally {
             pool.shutdownNow();
@@ -869,7 +940,7 @@ public final class Transfer {
      * Removes what the destination holds and no source asks for, which is what makes a synchronized
      * transfer a mirror rather than an accumulation.
      */
-    private void synchronize(Option o, Path root, List<Entry> entries) {
+    private void synchronize(Option o, Path root, List<Entry> entries, BooleanSupplier stopped) {
         List<Path> bases = new ArrayList();
         for (Entry entry : entries) {
             Path from = entry.from();
@@ -880,17 +951,23 @@ public final class Transfer {
         }
         Scan scan = new Scan(root, o, FileSystems.getDefault(), o.strip);
         try (Stream<Path> tree = Files.walk(root)) {
-            tree.filter(path -> !path.equals(root)).filter(Files::isRegularFile).filter(path -> {
+            var paths = tree.iterator();
+            while (paths.hasNext() && !stopped.getAsBoolean()) {
+                Path path = paths.next();
+                if (path.equals(root) || !Files.isRegularFile(path)) {
+                    continue;
+                }
                 Path relative = root.relativize(path);
-                return scan.accept(relative, null) && bases.stream()
-                        .noneMatch(base -> Files.exists(base.resolve(relative.toString())));
-            }).forEach(path -> {
+                if (!scan.accept(relative, null) || bases.stream()
+                        .anyMatch(base -> Files.exists(base.resolve(relative.toString())))) {
+                    continue;
+                }
                 try {
                     Files.delete(path);
                 } catch (IOException e) {
                     // A file which refuses to go is left for the transfer to overwrite.
                 }
-            });
+            }
         } catch (IOException e) {
             // A destination which cannot be walked is not a reason to refuse the whole transfer.
         }
@@ -923,12 +1000,15 @@ public final class Transfer {
      * the selection, and both ends on one volume. An empty list means the files have to travel one by
      * one.
      */
-    private List<Tree> wholeTrees(List<Entry> entries, Option o) {
+    private List<Tree> wholeTrees(List<Entry> entries, Option o, BooleanSupplier stopped) {
         if (!o.patterns.isEmpty() || o.filter != null || o.sync || o.depth != Integer.MAX_VALUE) {
             return List.of();
         }
         List<Tree> trees = new ArrayList();
         for (Entry entry : entries) {
+            if (stopped.getAsBoolean()) {
+                return List.of();
+            }
             Path from = entry.from();
             if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
                 return List.of();
@@ -984,13 +1064,16 @@ public final class Transfer {
     }
 
     /** Measures the sources once, so the totals and the layout are known before anything moves. */
-    private Work measure(Option o, List<Entry> entries) {
+    private Work measure(Option o, List<Entry> entries, BooleanSupplier stopped) {
         List<Dir> directories = new ArrayList();
         List<Item> items = new ArrayList();
         Set<Path> kept = new HashSet();
         long[] bytes = new long[1];
 
         for (Entry entry : entries) {
+            if (stopped.getAsBoolean()) {
+                break;
+            }
             Path from = entry.from();
             if (Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
                 // The classic copy and move keep the departure name, which the base path encodes. A
@@ -1008,7 +1091,7 @@ public final class Transfer {
                     // Stripping means the contents were asked for, so the emptied shell stays.
                     kept.add(from);
                 }
-                measure(from, base, scan, o, directories, items, bytes);
+                measure(from, base, scan, o, directories, items, bytes, stopped);
             } else if (Files.exists(from)) {
                 long size = size(from);
                 Path to = entry.planned() ? entry.to() : entry.to().resolve(from.getFileName().toString());
@@ -1019,6 +1102,9 @@ public final class Transfer {
                 }
                 bytes[0] += size;
             }
+        }
+        if (stopped.getAsBoolean()) {
+            return new Work(List.copyOf(directories), List.copyOf(items), bytes[0], Set.copyOf(kept));
         }
         // Biggest first, so a lone huge file does not wait behind a hundred small ones, and stable
         // within that so a sequential transfer stays reproducible. The classic stream leaves the order
@@ -1047,12 +1133,15 @@ public final class Transfer {
     }
 
     private void measure(Path source, Path base, Scan scan, Option o, List<Dir> directories, List<Item> items,
-            long[] bytes) {
+            long[] bytes, BooleanSupplier stopped) {
         long[] tick = new long[1];
         try {
             Files.walkFileTree(source, Set.of(), o.depth, new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
+                    if (stopped.getAsBoolean()) {
+                        return FileVisitResult.TERMINATE;
+                    }
                     Path relative = base.relativize(path);
                     if (path != base && scan.withoutDirectory(relative, attrs)) {
                         return FileVisitResult.SKIP_SUBTREE;
@@ -1066,6 +1155,9 @@ public final class Transfer {
 
                 @Override
                 public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                    if (stopped.getAsBoolean()) {
+                        return FileVisitResult.TERMINATE;
+                    }
                     Path relative = base.relativize(path);
                     if (scan.accept(relative, attrs)) {
                         long size = attrs.size();
@@ -1231,11 +1323,12 @@ public final class Transfer {
                         try {
                             if (existing(item, o) == Existing.SKIP) {
                                 skipped = true;
+                                bytes = item.size();
                             } else {
                                 bytes = move(item, o, unbuffered, sink, stopped);
                                 if (bytes < 0) {
                                     skipped = true;
-                                    bytes = 0;
+                                    bytes = item.size();
                                 }
                             }
                             error = null;
@@ -1362,26 +1455,115 @@ public final class Transfer {
      * <p>
      * Sends one file by the cheapest route for the pair of providers involved. Between two real file
      * systems a chunked loop beats {@link Files#copy}, which pays for more than the bytes on a share;
-     * a large file goes further with its reads and writes overlapping. Anything else (an archive on
-     * either side) is left to the provider, which knows how to stage its own entries.
+     * a large file goes further with its reads and writes overlapping. Anything else is left to the
+     * provider, which knows how to stage its own entries.
+     * </p>
+     * <p>
+     * A file on disk is written to a sibling temporary file and only moved to its real name once it
+     * has arrived completely, so a cancelled or failed copy leaves neither a partial file nor a
+     * truncated version of what was already there.
      * </p>
      */
     private long copy(Item item, Sink sink) throws IOException {
-        if (!Volumes.onDisk(item.from()) || !Volumes.onDisk(item.to())) {
-            Files.copy(item.from(), item.to(), StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
+        Path target = item.to();
+        if (!Volumes.onDisk(target)) {
+            Files.copy(item.from(), target, StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
             publish(sink, item, item.size());
 
             return item.size();
         }
-        return item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, sink) : copyInline(item, sink);
+        if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                return copyFresh(item, target, sink);
+            } catch (FileAlreadyExistsException raced) {
+                // Another writer created the destination first; replace it through staging below.
+            }
+        }
+        Path staging = Files.createTempFile(target.toAbsolutePath().getParent(), ".psychopath-copy-", ".tmp");
+        try {
+            long copied;
+            boolean provider = !Volumes.onDisk(item.from());
+            if (provider) {
+                Files.copy(item.from(), staging, StandardCopyOption.COPY_ATTRIBUTES,
+                        StandardCopyOption.REPLACE_EXISTING);
+                copied = item.size();
+            } else {
+                copied = item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, staging, sink, false)
+                        : copyInline(item, staging, sink, false);
+            }
+            checkCancelled();
+            commit(staging, target);
+            keepTime(item);
+            if (provider) {
+                publish(sink, item, item.size());
+            }
+
+            return copied;
+        } finally {
+            discard(staging);
+        }
+    }
+
+    /**
+     * Writes a destination which did not exist yet directly under its real name. A partial result is
+     * removed before a cancellation or failure returns, while an existing destination always goes
+     * through staging so it is never exposed to a truncating write.
+     */
+    private long copyFresh(Item item, Path target, Sink sink) throws IOException {
+        boolean provider = !Volumes.onDisk(item.from());
+        try {
+            long copied;
+            if (provider) {
+                Files.copy(item.from(), target, StandardCopyOption.COPY_ATTRIBUTES);
+                copied = item.size();
+            } else {
+                copied = item.size() >= PIPELINE_THRESHOLD ? copyPipelined(item, target, sink, true)
+                        : copyInline(item, target, sink, true);
+            }
+            checkCancelled();
+            keepTime(item);
+            if (provider) {
+                publish(sink, item, item.size());
+            }
+
+            return copied;
+        } catch (FileAlreadyExistsException raced) {
+            throw raced;
+        } catch (IOException | RuntimeException | Error failure) {
+            discard(target);
+            throw failure;
+        }
+    }
+
+    /** Publishes a completed staging file under its real name. */
+    private static void commit(Path staging, Path target) throws IOException {
+        try {
+            Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Removes a staging file which was not published, including a read-only one left by a filter. */
+    private static void discard(Path staging) {
+        try {
+            Files.deleteIfExists(staging);
+        } catch (IOException e) {
+            try {
+                Files.setAttribute(staging, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+                Files.deleteIfExists(staging);
+            } catch (IOException | RuntimeException ignored) {
+                // Nothing else can be done; the real destination was never touched.
+            }
+        }
     }
 
     /** Copies a file chunk by chunk, publishing every chunk. */
-    private long copyInline(Item item, Sink sink) throws IOException {
+    private long copyInline(Item item, Path target, Sink sink, boolean createNew) throws IOException {
         long total = 0;
         ByteBuffer buffer = buffer();
         try (FileChannel input = FileChannel.open(item.from(), StandardOpenOption.READ);
-                FileChannel output = open(item.to())) {
+                FileChannel output = open(target, createNew)) {
             while (true) {
                 checkCancelled();
                 buffer.clear();
@@ -1399,7 +1581,6 @@ public final class Transfer {
         } catch (ClosedByInterruptException e) {
             throw new Cancelled();
         }
-        keepTime(item);
 
         return total;
     }
@@ -1431,7 +1612,7 @@ public final class Transfer {
      * fight over its position.
      * </p>
      */
-    private long copyPipelined(Item item, Sink sink) throws IOException {
+    private long copyPipelined(Item item, Path target, Sink sink, boolean createNew) throws IOException {
         ArrayBlockingQueue<ByteBuffer> empty = new ArrayBlockingQueue<>(PIPELINE_DEPTH);
         ArrayBlockingQueue<Object> filled = new ArrayBlockingQueue<>(PIPELINE_DEPTH);
         for (int index = 0; index < PIPELINE_DEPTH; index++) {
@@ -1442,7 +1623,7 @@ public final class Transfer {
         reader.setDaemon(true);
         reader.start();
         long written = 0;
-        try (FileChannel output = open(item.to())) {
+        try (FileChannel output = open(target, createNew)) {
             while (true) {
                 checkCancelled();
                 Object buffer = next(filled, reader);
@@ -1462,6 +1643,8 @@ public final class Transfer {
                 publish(sink, item, size);
                 written += size;
             }
+        } catch (ClosedByInterruptException e) {
+            throw new Cancelled();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             failure.compareAndSet(null, new Cancelled());
@@ -1472,7 +1655,6 @@ public final class Transfer {
         if (error != null) {
             throw asIOException(error);
         }
-        keepTime(item);
 
         return written;
     }
@@ -1519,12 +1701,11 @@ public final class Transfer {
         }
     }
 
-    /**
-     * A destination which {@link #existing} allowed to be written over is written over. Creating a new
-     * file rather than truncating keeps a refused overwrite from destroying the old one halfway
-     * through.
-     */
-    private FileChannel open(Path target) throws IOException {
+    /** Opens the output for one copy attempt, never truncating a file which already existed. */
+    private FileChannel open(Path target, boolean createNew) throws IOException {
+        if (createNew) {
+            return FileChannel.open(target, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW);
+        }
         return FileChannel.open(target, StandardOpenOption.WRITE, StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING);
     }
@@ -1546,7 +1727,7 @@ public final class Transfer {
     }
 
     private void checkCancelled() throws IOException {
-        if (cancelled.get()) {
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) {
             throw new Cancelled();
         }
     }
@@ -1714,26 +1895,49 @@ public final class Transfer {
      * half-updated record, and byte updates can be throttled.
      */
     private void pump(Flow flow, LinkedBlockingQueue<Object> events, CountDownLatch settled, int total,
-            BooleanSupplier stopped) {
+            BooleanSupplier stopped, ExecutorService pool) {
+        boolean cancelled = false;
         while (flow.finished < total) {
+            if (stopped.getAsBoolean()) {
+                cancelled = true;
+                break;
+            }
             Object event;
             try {
                 event = events.poll(POLL_TIMEOUT, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                stopped.getAsBoolean();
+                cancelled = true;
                 break;
             }
             if (event != null) {
                 flow.accept(event);
             } else if (settled.getCount() == 0) {
                 break;
-            } else if (stopped.getAsBoolean()) {
-                await(settled);
-                break;
             }
         }
-        await(settled);
+        if (cancelled) {
+            terminate(pool);
+        } else {
+            await(settled);
+        }
         flow.finish();
+    }
+
+    /** Stops the worker pool and waits briefly for its files to unwind before the transfer returns. */
+    private static void terminate(ExecutorService pool) {
+        pool.shutdownNow();
+        boolean interrupted = Thread.interrupted();
+        try {
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private void settle(Progress progress, Outcome outcome, long credited, List<Location> transferred,

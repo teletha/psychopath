@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -153,6 +154,98 @@ class TransferTest extends LocationTestHelper {
         try (var files = Files.list(directory)) {
             assert files.count() == 2;
         }
+    }
+
+    @Test
+    void cancellingACopyLeavesAnExistingDestinationUntouched(@TempDir Path directory) throws Exception {
+        Path source = directory.resolve("source.bin");
+        Path target = Files.writeString(directory.resolve("copy.bin"), "original");
+        long size = 63L * 1024 * 1024;
+        try (var output = Files.newByteChannel(source, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            output.position(size - 1);
+            output.write(ByteBuffer.wrap(new byte[] {42}));
+        }
+
+        Transfer transfer = Transfer.routes(List.of(new Transfer.Route(Locator.file(source), Locator.file(target))));
+        Thread canceller = cancelWhileStaging(transfer, directory);
+        TransferReport report = transfer.run();
+        canceller.join();
+
+        assert report.cancelled();
+        assert Files.readString(target).equals("original");
+        try (var files = Files.list(directory)) {
+            assert files.allMatch(path -> !path.getFileName().toString().startsWith(".psychopath-copy-")) : "staging left behind";
+        }
+    }
+
+    @Test
+    void cancellingACopyDoesNotLeaveANewPartialFile(@TempDir Path directory) throws Exception {
+        Path source = directory.resolve("source.bin");
+        Path target = directory.resolve("copy.bin");
+        long size = 63L * 1024 * 1024;
+        try (var output = Files.newByteChannel(source, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            output.position(size - 1);
+            output.write(ByteBuffer.wrap(new byte[] {42}));
+        }
+
+        Transfer transfer = Transfer.routes(List.of(new Transfer.Route(Locator.file(source), Locator.file(target))));
+        Thread canceller = cancelWhileWriting(transfer, target);
+        TransferReport report = transfer.run();
+        canceller.join();
+
+        assert report.cancelled();
+        assert Files.notExists(target);
+        try (var files = Files.list(directory)) {
+            assert files.count() == 1 : "only the source should remain";
+        }
+    }
+
+    private static Thread cancelWhileWriting(Transfer transfer, Path target) {
+        Thread canceller = new Thread(() -> {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!transfer.isCancelled() && System.nanoTime() < deadline) {
+                try {
+                    if (Files.exists(target) && Files.size(target) > 0) {
+                        transfer.cancel();
+                        return;
+                    }
+                    Thread.sleep(1);
+                } catch (IOException | InterruptedException e) {
+                    return;
+                }
+            }
+        }, "TransferTest-canceller");
+        canceller.setDaemon(true);
+        canceller.start();
+        return canceller;
+    }
+
+    private static Thread cancelWhileStaging(Transfer transfer, Path directory) {
+        Thread canceller = new Thread(() -> {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!transfer.isCancelled() && System.nanoTime() < deadline) {
+                try (var files = Files.list(directory)) {
+                    boolean writing = files.filter(path -> path.getFileName().toString().startsWith(".psychopath-copy-"))
+                            .anyMatch(path -> {
+                                try {
+                                    return Files.size(path) > 0;
+                                } catch (IOException e) {
+                                    return false;
+                                }
+                            });
+                    if (writing) {
+                        transfer.cancel();
+                        return;
+                    }
+                    Thread.sleep(1);
+                } catch (IOException | InterruptedException e) {
+                    return;
+                }
+            }
+        }, "TransferTest-canceller");
+        canceller.setDaemon(true);
+        canceller.start();
+        return canceller;
     }
 
     @Test
@@ -368,11 +461,16 @@ class TransferTest extends LocationTestHelper {
             });
         });
 
-        TransferReport report = Transfer.of(in).to(out).option(o -> o.skipExisting()).run();
+        long total = bytes(in);
+        Transfer transfer = Transfer.of(in).to(out).option(o -> o.skipExisting());
+        List<Mark> marks = marks(transfer);
+        TransferReport report = transfer.result();
 
         assert report.skipped().size() == 1;
         assert report.transferred().isEmpty();
         assert out.file("In/1").text().trim().equals("old");
+        assert marks.getLast().done() == total : "a skipped file is already complete, so its bytes move the bar";
+        assert marks.getLast().remaining() == 0;
     }
 
     @Test
@@ -573,6 +671,72 @@ class TransferTest extends LocationTestHelper {
         }
     }
 
+    @Test
+    void cancellingDuringMeasurementStopsWalkingTheTree() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 100; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+        transfer.measuring(found -> {
+            if (found > 0) {
+                transfer.cancel();
+            }
+        });
+
+        TransferReport report = transfer.run();
+
+        assert report.cancelled();
+        assert report.progress().totalFiles < 100 : "the walk should stop before visiting every file";
+        assert report.transferred().isEmpty();
+        assert out.file("In").isAbsent();
+    }
+
+    @Test
+    void anAlreadyStoppedTransferDoesNotMeasureSources() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 10; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        AtomicInteger measured = new AtomicInteger();
+
+        TransferReport report = Transfer.of(in).to(out).measuring(found -> measured.incrementAndGet())
+                .stopWhen(() -> true).run();
+
+        assert report.cancelled();
+        assert measured.get() == 0;
+        assert out.file("In").isAbsent();
+    }
+
+    @Test
+    void cancellingManySmallFilesStopsWithoutDrainingTheQueue() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 200; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out).parallel(4).adaptive(false);
+        AtomicInteger afterCancel = new AtomicInteger();
+        boolean[] cancelled = new boolean[1];
+        transfer.progress().to(progress -> {
+            if (cancelled[0]) {
+                afterCancel.incrementAndGet();
+            } else if (progress.completedFiles() >= 5) {
+                cancelled[0] = true;
+                transfer.cancel();
+            }
+        });
+
+        assert transfer.isCancelled();
+        assert afterCancel.get() < 50 : "cancelling must not drain queued files : " + afterCancel.get();
+        assert out.walkFile().toCollection(new ArrayList<File>()).size() < 200;
+    }
+
     /** A name already taken is a fact, not a stutter: waiting will not change the answer. */
     @Test
     void aPermanentRefusalIsNotWaitedOut() {
@@ -737,6 +901,50 @@ class TransferTest extends LocationTestHelper {
                 .toString();
         assert !moving.isEmpty();
         assert settled.get(settled.size() - 1) == 5;
+    }
+
+    @Test
+    void unitsSnapshotCapsEachStateWhileReportingTheWholeTransfer() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 40; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+        transfer.run();
+
+        Transfer.Units snapshot = transfer.units(5);
+
+        assert snapshot.total() == 40;
+        assert snapshot.done() == 40;
+        assert snapshot.skipped() == 0;
+        assert snapshot.units().size() == 5 : "only a bounded sample should be built";
+        assert snapshot.units().stream().allMatch(unit -> unit.state() == Transfer.Unit.State.DONE);
+    }
+
+    @Test
+    void unitsSnapshotCountsSkippedFilesSeparatelyFromDone() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 10; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("file0", "old");
+                $.file("file1", "old");
+                $.file("file2", "old");
+            });
+        });
+        Transfer transfer = Transfer.of(in).to(out).option(o -> o.skipExisting());
+        transfer.run();
+
+        Transfer.Units snapshot = transfer.units(32);
+
+        assert snapshot.total() == 10;
+        assert snapshot.done() == 7;
+        assert snapshot.skipped() == 3;
     }
 
     /** A file which could not be sent is visible on its own line, not lost in the total. */
