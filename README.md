@@ -103,7 +103,7 @@ Psychopath depends on the following products on runtime.
 
 
 ## License
-Copyright (C) 2026 The PSYCHOPATH Development Team
+Copyright (C) 2027 The PSYCHOPATH Development Team
 
 MIT License
 
