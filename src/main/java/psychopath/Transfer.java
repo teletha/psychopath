@@ -1158,6 +1158,11 @@ public final class Transfer {
                     if (stopped.getAsBoolean()) {
                         return FileVisitResult.TERMINATE;
                     }
+                    if (attrs.isDirectory()) {
+                        // A walk at its depth limit reports the boundary directories here instead of
+                        // visiting them as directories, and a directory is not a file to copy.
+                        return FileVisitResult.CONTINUE;
+                    }
                     Path relative = base.relativize(path);
                     if (scan.accept(relative, attrs)) {
                         long size = attrs.size();

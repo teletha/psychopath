@@ -9,12 +9,16 @@
  */
 package psychopath;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -1215,5 +1219,817 @@ class TransferTest extends LocationTestHelper {
                 .run();
         assert out.file("taken").text().trim().equals("new");
         assert replaced.transferred().size() == 1;
+    }
+
+    // =======================================================
+    // Factory and builder contracts
+    // =======================================================
+    @Test
+    void factoriesRejectMissingSources() {
+        assertThrows(IllegalArgumentException.class, () -> Transfer.of(new Location[0]));
+        assertThrows(IllegalArgumentException.class, () -> Transfer.of(List.<Location> of()));
+        assertThrows(IllegalArgumentException.class, () -> Transfer.of((java.util.Collection<Location>) null));
+        assertThrows(IllegalArgumentException.class, () -> Transfer.routes(new Transfer.Route[0]));
+        assertThrows(IllegalArgumentException.class,
+                () -> Transfer.routes((java.util.Collection<Transfer.Route>) null));
+    }
+
+    @Test
+    void aDestinationIsRequiredWhenARouteHasNone() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+
+        assertThrows(IllegalStateException.class, () -> Transfer.of(in).run());
+        assertThrows(IllegalStateException.class, () -> Transfer.routes(new Transfer.Route(in, null)).run());
+    }
+
+    @Test
+    void destinationMustNotBeNull() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+
+        assertThrows(IllegalArgumentException.class, () -> Transfer.of(in).to(null));
+    }
+
+    @Test
+    void nullSettersFallBackToSensibleDefaults() {
+        File in = locateFile("In", "value");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(List.of(in))
+                .to(out)
+                .mode(null)
+                .option(null)
+                .measuring(null)
+                .stopWhen(null)
+                .parallel(-3)
+                .retry(-3)
+                .run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert out.file("In").text().trim().equals("value");
+        assert in.isPresent() : "a null mode is a copy, not a move";
+    }
+
+    @Test
+    void explicitCopyModeKeepsTheSource() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).mode(Transfer.Mode.COPY).parallel(1).run();
+
+        assert report.isComplete();
+        assert out.file("In/1").isPresent();
+        assert in.file("1").isPresent();
+    }
+
+    @Test
+    void cancelIsIdempotentAndAnAlreadyCancelledRunDoesNothing() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+
+        assert !transfer.isCancelled();
+        assert transfer.cancel() : "the first cancellation changes the state";
+        assert !transfer.cancel() : "a second cancellation is a no-op";
+        assert transfer.isCancelled();
+
+        TransferReport report = transfer.run();
+
+        assert report.cancelled();
+        assert !report.isComplete();
+        assert report.transferred().isEmpty();
+        assert report.skipped().isEmpty();
+        assert report.failed().isEmpty();
+        assert report.progress().totalFiles == 0;
+        assert report.progress().totalSize == 0;
+        assert out.file("In").isAbsent();
+    }
+
+    @Test
+    void resultIsNullUntilTheTransferFinishes() {
+        File in = locateFile("In", "value");
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+
+        assert transfer.result() == null;
+
+        TransferReport report = transfer.run();
+
+        assert transfer.result() == report;
+        assert report.isComplete();
+    }
+
+    // =======================================================
+    // Streams
+    // =======================================================
+    @Test
+    void reportStreamEmitsExactlyOneReportAndCompletes() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.file("2", "two");
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+        List<TransferReport> reports = new ArrayList();
+        List<Throwable> errors = new ArrayList();
+        boolean[] completed = new boolean[1];
+
+        transfer.report().to(reports::add, errors::add, () -> completed[0] = true);
+
+        assert errors.isEmpty() : String.valueOf(errors);
+        assert completed[0];
+        assert reports.size() == 1;
+        assert reports.get(0).isComplete();
+        assert reports.get(0) == transfer.result();
+        assert out.file("In/1").isPresent();
+        assert out.file("In/2").isPresent();
+    }
+
+    @Test
+    void progressStreamCompletesWithTheFinalState() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.file("2", "two");
+            $.file("3", "three");
+        });
+        Directory out = locateDirectory("Out");
+        long total = bytes(in);
+        Transfer transfer = Transfer.of(in).to(out).parallel(2).adaptive(false);
+        List<Mark> marks = new ArrayList();
+        List<Throwable> errors = new ArrayList();
+        boolean[] completed = new boolean[1];
+
+        transfer.progress().to(progress -> marks.add(new Mark(progress.completedFiles(), progress.completedSize(),
+                progress.totalSize, progress.remainingSize(), name(progress), progress.inflightFiles())), errors::add,
+                () -> completed[0] = true);
+
+        assert errors.isEmpty() : String.valueOf(errors);
+        assert completed[0];
+        assert marks.size() >= 2;
+        assert marks.get(0).files() == 0;
+        assert marks.get(0).total() == total;
+        assert marks.get(marks.size() - 1).files() == 3;
+        assert marks.get(marks.size() - 1).done() == total;
+        assertMonotonic(marks);
+
+        Progress last = transfer.result().progress();
+        assert last.totalFiles == 3;
+        assert last.completedFiles() == 3;
+        assert last.totalSize == total;
+        assert last.completedSize() == total;
+        assert last.remainingFiles() == 0;
+        assert last.remainingSize() == 0;
+        assert last.rateByFiles() == 100;
+        assert last.rateBySize() == 100;
+        assert last.elapsedTime() > 0;
+        assert last.remainingTime() == 0;
+    }
+
+    @Test
+    void disposingProgressSubscriptionStopsTheTransfer() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 20; index++) {
+                $.file("file" + index, "x".repeat(1024 * 1024));
+            }
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out).parallel(1).adaptive(false);
+        List<Mark> marks = new ArrayList();
+
+        transfer.progress().take(1).to(progress -> marks.add(new Mark(progress.completedFiles(),
+                progress.completedSize(), progress.totalSize, progress.remainingSize(), name(progress),
+                progress.inflightFiles())));
+
+        assert transfer.isCancelled();
+        assert marks.size() == 1;
+        assert transfer.result() != null;
+        assert transfer.result().cancelled();
+        assert out.file("In/file0").isAbsent() : "disposal must stop before moving the first file";
+    }
+
+    @Test
+    void locationsStreamAnnouncesEveryFileAndCompletes() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+            $.file("c", "gamma");
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out).parallel(1);
+        List<String> names = new ArrayList();
+        List<Throwable> errors = new ArrayList();
+        boolean[] completed = new boolean[1];
+
+        transfer.locations().to(location -> names.add(location.name()), errors::add, () -> completed[0] = true);
+
+        assert errors.isEmpty() : String.valueOf(errors);
+        assert completed[0];
+        assert names.size() == 3;
+        assert names.containsAll(List.of("a", "b", "c"));
+        assert transfer.result().isComplete();
+        assert out.file("In/a").isPresent();
+        assert out.file("In/b").isPresent();
+        assert out.file("In/c").isPresent();
+    }
+
+    @Test
+    void locationsStreamAnnouncesSkippedFilesInClassicMode() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "new-a");
+            $.file("b", "new-b");
+            $.file("c", "new-c");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("b", "old-b");
+            });
+        });
+        Transfer transfer = Transfer.of(in).to(out).option(o -> o.skipExisting().parallel(1)).classic();
+        List<String> names = new ArrayList();
+        List<Throwable> errors = new ArrayList();
+        boolean[] completed = new boolean[1];
+
+        transfer.locations().to(location -> names.add(location.name()), errors::add, () -> completed[0] = true);
+
+        assert errors.isEmpty() : String.valueOf(errors);
+        assert completed[0];
+        assert names.size() == 3 : "a skipped file is still announced : " + names;
+        assert names.containsAll(List.of("a", "b", "c"));
+        assert transfer.result().skipped().size() == 1;
+        assert transfer.result().transferred().size() == 2;
+        assert out.file("In/b").text().trim().equals("old-b");
+    }
+
+    @Test
+    void locationsStreamEndsInErrorAtAFailedFile() {
+        File in = locateFile("In", "new");
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("In", "old");
+        });
+        Transfer transfer = Transfer.of(in).to(out).option(o -> o.stopExisting());
+        List<Location> announced = new ArrayList();
+        List<Throwable> errors = new ArrayList();
+        boolean[] completed = new boolean[1];
+
+        transfer.locations().to(announced::add, errors::add, () -> completed[0] = true);
+
+        assert !completed[0];
+        assert errors.size() == 1;
+        assert errors.get(0) instanceof java.nio.file.FileAlreadyExistsException : String.valueOf(errors.get(0));
+        assert announced.size() == 1;
+        assert transfer.result().failed().size() == 1;
+        assert out.file("In").text().trim().equals("old");
+    }
+
+    @Test
+    void streamsReportAMissingDestinationAsAnError() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+        });
+        List<Throwable> progressErrors = new ArrayList();
+        List<Throwable> reportErrors = new ArrayList();
+        boolean[] completed = new boolean[2];
+
+        Transfer.of(in).progress().to(progress -> {
+        }, progressErrors::add, () -> completed[0] = true);
+        Transfer.of(in).report().to(report -> {
+        }, reportErrors::add, () -> completed[1] = true);
+
+        assert progressErrors.size() == 1;
+        assert progressErrors.get(0) instanceof IllegalStateException;
+        assert reportErrors.size() == 1;
+        assert reportErrors.get(0) instanceof IllegalStateException;
+        assert !completed[0];
+        assert !completed[1];
+    }
+
+    // =======================================================
+    // Classic behavior
+    // =======================================================
+    @Test
+    void classicMoveWalksEveryFileInsteadOfRenamingTheTree() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+            $.file("c", "gamma");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().classic().run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 3 : "classic mode announces each file instead of one tree";
+        assert out.file("In/a").isPresent();
+        assert out.file("In/b").isPresent();
+        assert out.file("In/c").isPresent();
+        assert in.isAbsent();
+    }
+
+    @Test
+    void classicStopsAtTheFirstFailure() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "new");
+            $.file("b", "new");
+            $.file("c", "new");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("a", "old");
+                $.file("b", "old");
+                $.file("c", "old");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).classic().option(o -> o.stopExisting().parallel(1)).run();
+
+        assert report.cancelled();
+        assert report.failed().size() == 1 : String.valueOf(report.failed());
+        assert report.transferred().isEmpty();
+        assert report.skipped().isEmpty();
+    }
+
+    @Test
+    void withoutClassicEveryFailureIsCollectedAndTheTransferFinishes() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "new");
+            $.file("b", "new");
+            $.file("c", "new");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("a", "old");
+                $.file("b", "old");
+                $.file("c", "old");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.stopExisting().parallel(1)).run();
+
+        assert !report.cancelled();
+        assert !report.isComplete();
+        assert report.failed().size() == 3 : String.valueOf(report.failed());
+        assert report.retryable().size() == 3;
+        assert report.retryable().containsAll(List.of(in.file("a"), in.file("b"), in.file("c")));
+        assert report.toString().equals("TransferReport[0 transferred, 0 skipped, 3 failed]");
+        assert out.file("In/a").text().trim().equals("old");
+    }
+
+    // =======================================================
+    // Selection options
+    // =======================================================
+    @Test
+    void takeFilterSelectsMatchingFiles() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep.txt", "text");
+            $.file("drop.log", "log");
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out)
+                .option(o -> o.take((path, attrs) -> path.toString().endsWith(".txt")))
+                .run();
+
+        assert report.isComplete();
+        assert report.transferred().size() == 1;
+        assert out.file("In/keep.txt").isPresent();
+        assert out.file("In/drop.log").isAbsent();
+    }
+
+    @Test
+    void excludePatternsSkipFilesAndWholeDirectories() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep.txt", "keep");
+            $.file("drop.log", "drop");
+            $.dir("skip", () -> {
+                $.file("inner.txt", "inner");
+            });
+            $.dir("kept", () -> {
+                $.file("other.txt", "other");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out)
+                .option(o -> o.glob("**", "!**/*.log", "!**/skip/**"))
+                .run();
+
+        assert report.isComplete();
+        assert out.file("In/keep.txt").isPresent();
+        assert out.file("In/kept/other.txt").isPresent();
+        assert out.file("In/drop.log").isAbsent();
+        assert out.directory("In/skip").isAbsent();
+        assert report.transferred().size() == 2;
+    }
+
+    @Test
+    void depthLimitsHowDeepTheTreeIsWalked() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("top.txt", "top");
+            $.dir("sub", () -> {
+                $.file("inner.txt", "inner");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.depth(1)).run();
+
+        assert report.isComplete();
+        assert out.file("In/top.txt").isPresent();
+        assert out.file("In/sub/inner.txt").isAbsent();
+        assert report.transferred().size() == 1;
+    }
+
+    @Test
+    void doubleStripFlattensOneMoreLevel() {
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("sub", () -> {
+                $.file("file", "value");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.strip().strip()).run();
+
+        assert report.isComplete();
+        assert out.file("file").text().trim().equals("value");
+        assert out.directory("sub").isAbsent();
+        assert out.directory("In").isAbsent();
+    }
+
+    // =======================================================
+    // Existing-file modes
+    // =======================================================
+    @Test
+    void skipExistingInMoveLeavesBothSidesAlone() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "new");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("1", "old");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).move().option(o -> o.skipExisting()).run();
+
+        assert report.isComplete();
+        assert report.skipped().size() == 1;
+        assert report.transferred().isEmpty();
+        assert in.file("1").text().trim().equals("new");
+        assert out.file("In/1").text().trim().equals("old");
+    }
+
+    @Test
+    void replaceOldOnlyOverwritesWhenTheSourceIsNewer() {
+        Instant older = Instant.parse("2020-01-01T00:00:00Z");
+        Instant newer = Instant.parse("2021-01-01T00:00:00Z");
+        File olderSource = locateFile("olderSource", older, "new-from-older");
+        File newerSource = locateFile("newerSource", newer, "new-from-newer");
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("olderTarget", "old-target");
+            $.file("newerTarget", "old-target");
+        });
+        out.file("olderTarget").lastModifiedTime(newer);
+        out.file("newerTarget").lastModifiedTime(older);
+
+        TransferReport report = Transfer.routes(new Transfer.Route(olderSource, out.file("olderTarget")),
+                new Transfer.Route(newerSource, out.file("newerTarget"))).option(o -> o.replaceOld()).parallel(1).run();
+
+        assert report.isComplete();
+        assert report.skipped().size() == 1 : String.valueOf(report.skipped());
+        assert report.transferred().size() == 1;
+        assert out.file("olderTarget").text().trim().equals("old-target");
+        assert out.file("newerTarget").text().trim().equals("new-from-newer");
+    }
+
+    @Test
+    void replaceDifferentComparesSizeAndTimestamp() throws IOException {
+        Instant same = Instant.parse("2022-01-01T00:00:00Z");
+        Instant later = Instant.parse("2023-01-01T00:00:00Z");
+        File sameSource = locateFile("sameSource", same, "new!");
+        File changedSource = locateFile("changedSource", later, "brand new");
+        Directory out = locateDirectory("Out", $ -> {
+            $.file("sameTarget", "old!");
+            $.file("changedTarget", "old");
+        });
+        Files.writeString(out.file("sameTarget").path, "old!");
+        Files.writeString(out.file("changedTarget").path, "old");
+        out.file("sameTarget").lastModifiedTime(same);
+        out.file("changedTarget").lastModifiedTime(same);
+
+        TransferReport report = Transfer.routes(new Transfer.Route(sameSource, out.file("sameTarget")),
+                new Transfer.Route(changedSource, out.file("changedTarget"))).option(o -> o.replaceDifferent())
+                .parallel(1).run();
+
+        assert report.isComplete();
+        assert report.skipped().size() == 1 : String.valueOf(report.skipped());
+        assert report.transferred().size() == 1;
+        assert out.file("sameTarget").text().trim().equals("old!") : "same size and timestamp is not different";
+        assert out.file("changedTarget").text().trim().equals("brand new");
+    }
+
+    @Test
+    void stopExistingCollectsTheFailureAndContinuesWithTheRest() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "new-a");
+            $.file("b", "new-b");
+            $.file("c", "new-c");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("b", "old-b");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.stopExisting().parallel(1)).run();
+
+        assert !report.cancelled();
+        assert !report.isComplete();
+        assert report.failed().size() == 1;
+        assert report.failed().keySet().stream().map(Location::name).toList().equals(List.of("b"));
+        assert report.failed().values().iterator().next() instanceof java.nio.file.FileAlreadyExistsException;
+        assert report.retryable().size() == 1;
+        assert report.transferred().size() == 2;
+        assert report.toString().equals("TransferReport[2 transferred, 0 skipped, 1 failed]");
+        assert out.file("In/a").text().trim().equals("new-a");
+        assert out.file("In/b").text().trim().equals("old-b");
+        assert out.file("In/c").text().trim().equals("new-c");
+    }
+
+    // =======================================================
+    // Synchronization and timestamps
+    // =======================================================
+    @Test
+    void syncInCopyModeDeletesStaleFilesButRespectsTheSelection() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("keep.txt", "new");
+            $.file("keep.log", "new-log");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("In", () -> {
+                $.file("keep.txt", "old");
+                $.file("stale.txt", "stale");
+                $.file("stale.log", "stale-log");
+            });
+        });
+
+        TransferReport report = Transfer.of(in).to(out).option(o -> o.sync().glob("**/*.txt")).run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert out.file("In/keep.txt").text().trim().equals("new");
+        assert out.file("In/stale.txt").isAbsent() : "a stale selected file is removed by sync";
+        assert out.file("In/stale.log").isPresent() : "a file outside the selection is left alone";
+        assert out.file("In/keep.log").isAbsent() : "a file outside the selection is not copied";
+        assert in.file("keep.log").isPresent() : "a copy leaves the source alone";
+    }
+
+    @Test
+    void copyPreservesFileAndDirectoryTimestamps() {
+        Instant fileTime = Instant.parse("2020-05-06T07:08:09Z");
+        Instant dirTime = Instant.parse("2020-01-02T03:04:05Z");
+        Directory in = locateDirectory("In", $ -> {
+            $.dir("sub", () -> {
+                $.file("a", "alpha");
+            });
+        });
+        in.file("sub/a").lastModifiedTime(fileTime);
+        in.directory("sub").lastModifiedTime(dirTime);
+        in.lastModifiedTime(dirTime);
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).parallel(1).run();
+
+        assert report.isComplete();
+        assert out.file("In/sub/a").lastModifiedTime().truncatedTo(ChronoUnit.MILLIS).equals(fileTime);
+        assert out.directory("In/sub").lastModifiedTime().truncatedTo(ChronoUnit.MILLIS).equals(dirTime);
+        assert out.directory("In").lastModifiedTime().truncatedTo(ChronoUnit.MILLIS).equals(dirTime);
+    }
+
+    @Test
+    void movingWithKeepEmptyDirectoriesPreservesEmptyFoldersInDestination() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("1", "one");
+            $.dir("empty", () -> {
+                $.dir("nested");
+            });
+        });
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.of(in).to(out).move().keepEmptyDirectories()
+                .option(o -> o.glob("**")).run();
+
+        assert report.isComplete();
+        assert out.file("In/1").isPresent();
+        assert out.directory("In/empty/nested").isPresent();
+        assert in.isAbsent() : "the source tree still moves away";
+    }
+
+    // =======================================================
+    // Routes
+    // =======================================================
+    @Test
+    void routesMixPlannedAndRelativeDestinations() {
+        File first = locateFile("first", "one");
+        File second = locateFile("second", "two");
+        Directory out = locateDirectory("Out");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(first, out.file("renamed.txt")),
+                new Transfer.Route(second, null)).to(out).parallel(1).run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert report.transferred().size() == 2;
+        assert out.file("renamed.txt").text().trim().equals("one");
+        assert out.file("second").text().trim().equals("two");
+        assert first.isPresent();
+        assert second.isPresent();
+    }
+
+    @Test
+    void movingATreeOntoAnExistingDirectoryFallsBackToFileTransfers() {
+        Directory in = locateDirectory("In", $ -> {
+            $.file("a", "alpha");
+            $.file("b", "beta");
+        });
+        Directory out = locateDirectory("Out", $ -> {
+            $.dir("moved", () -> {
+                $.file("old", "old");
+            });
+        });
+
+        TransferReport report = Transfer.routes(new Transfer.Route(in, out.directory("moved"))).move().run();
+
+        assert report.isComplete() : String.valueOf(report.failed());
+        assert report.transferred().size() == 2 : "an occupied destination cannot take the single-rename path";
+        assert out.file("moved/a").text().trim().equals("alpha");
+        assert out.file("moved/b").text().trim().equals("beta");
+        assert out.file("moved/old").text().trim().equals("old");
+        assert in.isAbsent();
+    }
+
+    @Test
+    void cancellingBetweenWholeTreeRenamesKeepsWhatAlreadyMoved() {
+        Directory one = locateDirectory("One", $ -> {
+            $.file("1", "one");
+        });
+        Directory two = locateDirectory("Two", $ -> {
+            $.file("2", "two");
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(one, two).to(out).move().stopWhen(() -> out.directory("One").isPresent());
+
+        TransferReport report = transfer.run();
+
+        assert report.cancelled();
+        assert report.transferred().size() == 1;
+        assert report.transferred().get(0).name().equals("One");
+        assert out.file("One/1").text().trim().equals("one");
+        assert one.isAbsent();
+        assert two.file("2").isPresent() : "the tree after the stop must be left behind";
+        assert out.directory("Two").isAbsent();
+    }
+
+    @Test
+    void stoppingWhilePlanningAMoveCancelsBeforeRenamingAnything() {
+        Directory one = locateDirectory("One", $ -> {
+            $.file("1", "one");
+        });
+        Directory two = locateDirectory("Two", $ -> {
+            $.file("2", "two");
+        });
+        Directory out = locateDirectory("Out");
+        AtomicInteger checks = new AtomicInteger();
+        Transfer transfer = Transfer.of(one, two).to(out).move().stopWhen(() -> checks.incrementAndGet() >= 2);
+
+        TransferReport report = transfer.run();
+
+        assert report.cancelled();
+        assert report.transferred().isEmpty();
+        assert one.file("1").isPresent();
+        assert two.file("2").isPresent();
+        assert out.directory("One").isAbsent();
+        assert out.directory("Two").isAbsent();
+    }
+
+    // =======================================================
+    // Large, empty and zero-byte files
+    // =======================================================
+    @Test
+    void replacingALargeExistingFileLeavesItWholeAndRemovesStaging(@TempDir Path directory) throws IOException {
+        Path source = directory.resolve("source.bin");
+        Path target = Files.writeString(directory.resolve("target.bin"), "original");
+        byte[] payload = new byte[5 * 1024 * 1024];
+        for (int index = 0; index < payload.length; index++) {
+            payload[index] = (byte) (index * 31);
+        }
+        Files.write(source, payload);
+        Transfer transfer = Transfer.routes(new Transfer.Route(Locator.file(source), Locator.file(target)));
+
+        List<Mark> marks = marks(transfer);
+
+        assert transfer.result().isComplete();
+        assert Files.mismatch(source, target) == -1;
+        assert Files.size(target) == payload.length;
+        assert marks.get(marks.size() - 1).done() == payload.length;
+        assertMonotonic(marks);
+        try (var files = Files.list(directory)) {
+            assert files.count() == 2 : "no staging file should remain";
+        }
+    }
+
+    @Test
+    void emptyFileIsCopiedAndFinishesTheProgress(@TempDir Path directory) throws IOException {
+        Path source = Files.createFile(directory.resolve("empty.bin"));
+        Path target = directory.resolve("copy.bin");
+
+        TransferReport report = Transfer.routes(new Transfer.Route(Locator.file(source), Locator.file(target))).run();
+
+        assert report.isComplete();
+        assert Files.exists(target);
+        assert Files.size(target) == 0;
+        assert report.transferred().size() == 1;
+        assert report.progress().totalFiles == 1;
+        assert report.progress().totalSize == 0;
+        assert report.progress().completedFiles() == 1;
+        assert report.progress().completedSize() == 0;
+        assert report.progress().rateByFiles() == 100;
+        assert report.progress().rateBySize() == 100;
+        assert report.progress().remainingSize() == 0;
+    }
+
+    // =======================================================
+    // Units and unit snapshots
+    // =======================================================
+    @Test
+    void unitPercentAndMovingStateFollowTheUnit() {
+        File source = locateFile("unit.txt", "x");
+        Path target = Path.of("target.txt");
+
+        Transfer.Unit queued = new Transfer.Unit(source, target, 200, 50, Transfer.Unit.State.QUEUED);
+        assert queued.percent() == 25;
+        assert !queued.isMoving();
+        assert queued.toString().equals("Unit[unit.txt, 50/200, QUEUED]");
+
+        Transfer.Unit running = new Transfer.Unit(source, target, 200, 100, Transfer.Unit.State.RUNNING);
+        assert running.percent() == 50;
+        assert running.isMoving();
+
+        Transfer.Unit overflow = new Transfer.Unit(source, target, 100, 300, Transfer.Unit.State.RUNNING);
+        assert overflow.percent() == 100;
+
+        for (Transfer.Unit.State state : Transfer.Unit.State.values()) {
+            Transfer.Unit zero = new Transfer.Unit(source, target, 0, 0, state);
+            int expected = state == Transfer.Unit.State.DONE || state == Transfer.Unit.State.SKIPPED
+                    || state == Transfer.Unit.State.FAILED ? 100 : 0;
+            assert zero.percent() == expected : state + " -> " + zero.percent();
+        }
+    }
+
+    @Test
+    void unitsAreEmptyBeforeMeasuringAndZeroLimitsReturnNoEntries() {
+        Directory in = locateDirectory("In", $ -> {
+            for (int index = 0; index < 3; index++) {
+                $.file("file" + index, "value " + index);
+            }
+        });
+        Directory out = locateDirectory("Out");
+        Transfer transfer = Transfer.of(in).to(out);
+
+        assert transfer.units().isEmpty();
+        Transfer.Units before = transfer.units(2);
+        assert before.total() == 0;
+        assert before.done() == 0;
+        assert before.skipped() == 0;
+        assert before.units().isEmpty();
+
+        transfer.run();
+
+        Transfer.Units zero = transfer.units(0);
+        assert zero.total() == 3;
+        assert zero.done() == 3;
+        assert zero.skipped() == 0;
+        assert zero.units().isEmpty();
+
+        Transfer.Units negative = transfer.units(-1);
+        assert negative.total() == 3;
+        assert negative.done() == 3;
+        assert negative.units().isEmpty();
+    }
+
+    @Test
+    void unbufferedGateIgnoresSmallFilesOrDisabledThrottling() throws IOException {
+        Path from = Path.of("small-source.bin");
+        Path to = Path.of("small-target.bin");
+        Transfer.UnbufferedGate gate = new Transfer.UnbufferedGate(true);
+
+        assert gate.acquire(from, to, 1024, () -> false) == null : "a small file never takes the unbuffered slot";
+        gate.release(null);
+        assert new Transfer.UnbufferedGate(false).acquire(from, to, 1024, () -> false) == null;
     }
 }
